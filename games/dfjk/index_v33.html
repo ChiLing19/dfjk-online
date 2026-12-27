@@ -1,0 +1,2492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>四键下落 · DFJK</title>
+<!-- 四键下落 DFJK · v33（2026-12-27）：修「late 比 early 严」——v32 把配乐排到 Web Audio 时间线后，判定时钟用 AC.currentTime，比耳朵听到的声音早一个输出延迟（outputLatency，有线 10–40ms、蓝牙 150–300ms），按听到的拍子打会整体偏晚；现在 nowU() 减去实测输出延迟（start 锁存、resume 变更时同步挪 t0），判定/画面与听到的音乐同一根轴，早晚窗口对称，手动延迟偏移仍可叠加微调；[v32]修炼狱/导入档原曲卡顿、重试几次才顺——原来用 <audio> 每帧拿 currentTime 追时钟、差 45ms 就 seek，seek 延迟让越纠越偏（本地每秒 seek 11 次、线上卡死在 0）；现在 http(s) 改为整首 fetch+decodeAudioData 预解码（缓存）按时间线一次排程，file:// 退回元素但纠偏带 250ms 门槛 + 1.5s 冷却；[v30] 删掉困难·148bpm 与长条尾叠键的两颗单点删掉困难·148bpm 谱面里与长条尾同轨同毫秒叠键的两颗单点（qie2 首拍三押 C→b 去轨3 K、shatter3 首拍双押 a→2 去轨0 D），长条与其它音符不动、判定逻辑回 v28；[v28] 新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
+<style>
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{margin:0; display:flex; align-items:flex-start; justify-content:center; min-height:100vh;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:radial-gradient(1200px 600px at 20% 0%,#e8ecff 0%,#f6f7fb 55%,#fff4ea 100%); color:#2b2f3a;}
+  .wrap{width:min(520px,100vw); padding:16px; margin:auto 0;}
+  header{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; flex-wrap:wrap;}
+  .title{font-size:18px; font-weight:700; display:flex; align-items:center; gap:8px;}
+  .tag{font-size:11px; font-weight:600; color:#5b5bd6; background:#e6e8ff; padding:2px 8px; border-radius:999px;}
+  .stats{font-size:13px; color:#6b7280;}
+  .stats b{color:#2b2f3a;}
+  .diffs{display:flex; gap:8px; margin-bottom:10px;}
+  .diff{flex:1; border:1px solid #dfe2f2; background:#fff; color:#5a607a; border-radius:12px; padding:8px 10px;
+    font-size:13px; font-weight:600; cursor:pointer; text-align:center; line-height:1.35;}
+  .diff small{display:block; font-weight:500; font-size:11px; color:#9096ad;}
+  .diff.active{border-color:#5b6cff; background:#eef0ff; color:#2c3ba8; box-shadow:0 2px 8px rgba(91,108,255,.18);}
+  .diff.active small{color:#5b6cff;}
+  .stage{position:relative; border-radius:18px; overflow:hidden; box-shadow:0 10px 30px rgba(80,90,180,.16); background:#f7f8ff;}
+  canvas{display:block; width:100%; height:auto; touch-action:none;}
+  .overlay{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:12px; padding:24px; text-align:center; background:rgba(247,248,255,.92); backdrop-filter:blur(4px);}
+  .overlay[hidden]{display:none;}
+  .overlay h2{margin:0; font-size:24px;}
+  .overlay p{margin:0; font-size:13.5px; color:#6b7280; line-height:1.7;}
+  .overlay button, .foot button{border:0; border-radius:12px; background:#5b6cff; color:#fff; font-size:15px; font-weight:600; padding:10px 26px; cursor:pointer;}
+  .overlay button:hover, .foot button:hover{background:#3a5df2;}
+  .foot{display:flex; align-items:center; justify-content:space-between; margin-top:10px; font-size:12px; color:#80868b;}
+  .foot button{padding:7px 16px; font-size:13px; background:#e6e8ff; color:#3b3f8f;}
+  .foot button:hover{background:#d6daff;}
+  .foot-r{display:flex; gap:8px; align-items:center;}
+  .foot #speedBtn{background:#fff3df; color:#b26a00;}
+  .settings{display:flex; align-items:center; gap:10px; margin-top:8px; font-size:12.5px; color:#5a607a;}
+  .settings label{display:flex; align-items:center; gap:5px; cursor:pointer; user-select:none;}
+  .settings input[type=range]{flex:1; accent-color:#5b6cff;}
+  .settings .vol{width:36px; text-align:right; color:#80868b;}
+  .settings select{font:inherit; font-size:12px; padding:1px 2px; border-radius:6px; border:1px solid #d3d8e8; background:#fff; color:#3b4056; cursor:pointer; flex:none;}
+  /* ===== v20：炼狱·Epsilon 专属背景（X-Epsilon.jpg 全屏铺底 + 暗色遮罩）与暗色界面 ===== */
+  #bg{position:fixed; inset:0; z-index:-1; opacity:0; pointer-events:none; transition:opacity .25s ease;
+    background:#0b0716 url("X-Epsilon.jpg") center center / cover no-repeat;}
+  #bg::after{content:""; position:absolute; inset:0;
+    background:radial-gradient(1200px 700px at 50% 30%, rgba(20,10,48,.42) 0%, rgba(8,4,20,.72) 70%, rgba(6,3,16,.90) 100%);}   /* v26：0.30/0.64/0.86 → 0.42/0.72/0.90 */
+  body.hell #bg{opacity:1;}
+  body.hell{background:#0b0716; color:#eef0ff;}
+  body.hell .title{color:#f4f5ff;}
+  body.hell .tag{background:rgba(140,110,255,.30); color:#e8e2ff;}
+  body.hell .stats{color:#b9bdd8;}
+  body.hell .stats b{color:#ffffff;}
+  body.hell .diff{background:rgba(14,10,32,.66); border-color:rgba(255,255,255,.18); color:#c9cbe8;}
+  body.hell .diff small{color:#9a9dc4;}
+  body.hell .diff.active{background:rgba(112,86,255,.52); border-color:#b6a4ff; color:#ffffff;}
+  body.hell .diff.active small{color:#ece6ff;}
+  body.hell .stage{background:transparent; box-shadow:0 0 0 1px rgba(255,255,255,.16), 0 14px 44px rgba(0,0,0,.55);}
+  body.hell .overlay{background:rgba(9,5,22,.78); color:#f3f4ff;}
+  body.hell .overlay p{color:#c8cbe6;}
+  body.hell .overlay button{background:#7a5cff;}
+  body.hell .overlay button:hover{background:#8f75ff;}
+  body.hell .foot{color:#aab0cf;}
+  body.hell .foot button{background:rgba(255,255,255,.14); color:#eef0ff;}
+  body.hell .foot #speedBtn{background:rgba(255,190,90,.22); color:#ffd28a;}
+  body.hell .settings{color:#c3c7e0;}
+  body.hell .settings input[type=range]{accent-color:#a78bff;}
+  body.hell .settings select{background:#1a1230; color:#d9d3f5; border-color:#3b2f66;}
+  /* ===== v21：打击音 + 自动演示 开关 ===== */
+  .settings + .settings{margin-top:6px;}
+  .settings label.on{color:#3a5df2; font-weight:700;}
+  body.hell .settings label.on{color:#c9bcff;}
+  /* v28：延迟偏移那一行 */
+  .settings .offhint{margin-left:3px; font-size:10.5px; color:#9599b3; font-weight:400;}
+  .settings #offVal{width:54px;}
+  .settings .minibtn{flex:none; border:1px solid #d3d8e8; background:#fff; color:#5a607a; border-radius:7px; padding:1px 8px; font-size:11.5px; line-height:1.7; font-family:inherit; cursor:pointer;}
+  .settings .minibtn:hover{color:#3a5df2; border-color:#b9c0ee;}
+  body.hell .settings .minibtn{background:rgba(14,10,32,.6); border-color:#3b2f66; color:#c3c7e0;}
+  body.hell .settings .minibtn:hover{color:#c9bcff; border-color:#5b4a8f;}
+  body.hell .settings .offhint{color:#9591bd;}
+  #autoChk{accent-color:#22b07d;}
+  body.hell #autoChk{accent-color:#5fe0b0;}
+  /* ===== v23：谱包导入（.osk → maps/ → 额外难度档） ===== */
+  .diffs{flex-wrap:wrap;}
+  .title .tag{max-width:58vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .impbar{display:flex; align-items:center; gap:8px; margin:-2px 0 10px; font-size:12px; color:#80868b; flex-wrap:wrap;}
+  .impbar button{border:1px dashed #c3c9e6; background:#fff; color:#4b56b8; border-radius:10px; padding:5px 10px; font-size:12px; font-weight:600; cursor:pointer;}
+  .impbar button:hover{background:#eef0ff;}
+  .impbar .ok{color:#1e9b6c;}
+  .impbar .err{color:#d0563a;}
+  body.hell .impbar{color:#9a9dc4;}
+  body.hell .impbar button{background:rgba(14,10,32,.66); border-color:rgba(255,255,255,.28); color:#cfc4ff;}
+  body.hell .impbar button:hover{background:rgba(112,86,255,.42);}
+  /* ===== v24：导入谱包收进「打击音」下方的折叠栏（默认收起；展开后按谱包分组、包内按难度升序） ===== */
+  .impfold{margin-top:8px;}
+  .fold-h{width:100%; display:flex; align-items:center; gap:6px; border:1px solid #dfe2f2; background:#fff; color:#5a607a;
+    border-radius:12px; padding:8px 12px; font-family:inherit; font-size:13px; font-weight:600; line-height:1.4; cursor:pointer; text-align:left;
+    -webkit-tap-highlight-color:transparent;}
+  .fold-h:hover{border-color:#c3c9e6;}
+  .fold-h .arw{flex:none; display:inline-block; width:11px; color:#5b6cff; transition:transform .18s ease;}
+  .impfold.open .fold-h .arw{transform:rotate(90deg);}
+  .fold-h .fold-t{flex:none;}
+  .fold-h .cnt{flex:none; font-weight:500; font-size:11.5px; color:#9096ad;}
+  .fold-h .cur{flex:1 1 auto; min-width:0; text-align:right; font-weight:500; font-size:11.5px; color:#5b6cff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .fold-b{margin-top:8px; padding:8px; border:1px solid #e4e7f5; border-radius:12px; background:#fbfcff;}
+  .fold-b[hidden]{display:none;}
+  .fold-pack{display:flex; align-items:baseline; gap:6px; margin:8px 4px 4px; font-size:12px; font-weight:700; color:#3b3f8f; line-height:1.4;}
+  .fold-pack:first-child{margin-top:2px;}
+  .fold-pack .gf-n{font-weight:500; color:#9096ad; font-size:11px;}
+  .fold-b .diff.imp{display:block; width:100%; flex:none; text-align:left; font-size:12.5px; padding:7px 10px; line-height:1.5; border-radius:10px; margin-top:4px;}
+  .fold-b .diff.imp b{font-weight:700;}
+  .fold-b .diff.imp small{display:inline; margin-left:6px;}
+  .fold-b .empty{font-size:12px; color:#80868b; line-height:1.7; padding:4px 4px 2px;}
+  .fold-b .empty[hidden]{display:none;}
+  .fold-b .impbar{margin:10px 2px 2px;}
+  body.hell .fold-h{background:rgba(14,10,32,.66); border-color:rgba(255,255,255,.18); color:#c9cbe8;}
+  body.hell .fold-h:hover{border-color:rgba(255,255,255,.34);}
+  body.hell .fold-h .arw, body.hell .fold-h .cur{color:#cfc4ff;}
+  body.hell .fold-h .cnt, body.hell .fold-pack .gf-n, body.hell .fold-b .empty{color:#9a9dc4;}
+  body.hell .fold-b{background:rgba(10,7,24,.55); border-color:rgba(255,255,255,.14);}
+  body.hell .fold-pack{color:#d6ccff;}
+  body.hell .fold-b .diff.imp{background:rgba(14,10,32,.66); border-color:rgba(255,255,255,.18); color:#c9cbe8;}
+  body.hell .fold-b .diff.imp small{color:#9a9dc4;}
+  body.hell .fold-b .diff.imp.active{background:rgba(112,86,255,.52); border-color:#b6a4ff; color:#ffffff;}
+  body.hell .fold-b .diff.imp.active small{color:#ece6ff;}
+  /* ===== v25：浏览器端 .osz 导入（分组头徽标「浏览器」+ 删除按钮） ===== */
+  .fold-pack{align-items:center;}
+  .fold-pack .gf-src{flex:none; font-size:10px; font-weight:600; color:#5b6cff; background:#eef0ff; border-radius:6px; padding:1px 5px; line-height:1.5;}
+  .fold-pack .gf-del{flex:none; margin-left:auto; border:1px solid #e2e5f3; background:#fff; color:#8a90a8; border-radius:7px; padding:1px 7px; font-size:11px; line-height:1.6; font-family:inherit; cursor:pointer;}
+  .fold-pack .gf-del:hover{color:#d0563a; border-color:#f0c4b8; background:#fff6f3;}
+  .fold-pack .gf-del.armed{color:#fff; background:#d0563a; border-color:#d0563a; font-weight:700;}
+  body.hell .fold-pack .gf-src{color:#cfc4ff; background:rgba(112,86,255,.28);}
+  body.hell .fold-pack .gf-del{background:rgba(14,10,32,.66); border-color:rgba(255,255,255,.2); color:#a6a3c8;}
+  body.hell .fold-pack .gf-del:hover, body.hell .fold-pack .gf-del.armed{color:#fff; background:#c24b34; border-color:#c24b34;}
+</style>
+</head>
+<body>
+<div id="bg" aria-hidden="true"></div>
+<div class="wrap">
+  <header>
+    <div class="title">四键下落 <span class="tag" id="diffTag">困难·148bpm</span></div>
+    <div class="stats">得分 <b id="score">0</b> · 连击 <b id="combo">0</b> · 最高 <b id="best">0</b></div>
+  </header>
+  <div class="diffs" id="diffs">
+    <button type="button" class="diff" data-d="easy">入门 · 四键<small>128 BPM · 轻松热身</small></button>
+    <button type="button" class="diff" data-d="dan">困难·148bpm<small>4k进阶小练习</small></button>
+    <button type="button" class="diff" data-d="hell">炼狱·Epsilon<small>原谱直录 · 6:49 · 四段变速</small></button>
+  </div>
+  <div class="stage">
+    <canvas id="cv" width="480" height="640"></canvas>
+    <div class="overlay" id="ov">
+      <h2 id="ovTitle">困难·148bpm</h2>
+      <p id="ovText"></p>
+      <button type="button" id="ovBtn">开始</button>
+    </div>
+  </div>
+  <div class="foot">
+    <span>Esc 暂停 · 空格 开始/继续 · [ ] 调延迟</span>
+    <span class="foot-r"><button type="button" id="speedBtn">流速 1.0x</button><button type="button" id="restart">重开</button></span>
+  </div>
+  <div class="settings">
+    <label><input type="checkbox" id="musicChk" checked> 音乐</label>
+    <input type="range" id="volRange" min="0" max="100" value="45">
+    <span class="vol" id="volVal">45%</span>
+  </div>
+  <div class="settings">
+    <label><input type="checkbox" id="hitChk" checked> 打击音</label>
+    <select id="hitType" title="打击音色" aria-label="打击音色"><option value="kick">底鼓</option><option value="snare">军鼓</option><option value="hat">擦片</option></select>
+    <input type="range" id="hitVolRange" min="0" max="100" value="60">
+    <span class="vol" id="hitVolVal">60%</span>
+    <label id="autoLbl" class="autoLbl"><input type="checkbox" id="autoChk"> 自动演示</label>
+  </div>
+  <!-- v28：延迟偏移（音画对不上时手动补偿）：正值 = 音乐更晚（音符/判定提前），负值 = 音乐更早；三档 + 导入档通用 -->
+  <div class="settings">
+    <label for="offRange" title="延迟偏移：正值把音乐往后推（音乐更晚 / 音符提前），负值把音乐往前拉（音乐更早 / 音符延后）；播放中按 [ 或 ] 每次 ±5ms">延迟<small class="offhint">−早 / +晚</small></label>
+    <input type="range" id="offRange" min="-300" max="300" step="5" value="0" aria-label="延迟偏移（毫秒）">
+    <span class="vol" id="offVal">0 ms</span>
+    <button type="button" class="minibtn" id="offReset">归零</button>
+    <small class="offhint" id="latHint" title="v33：自动测到的音频输出延迟（AC.outputLatency），判定时钟已减掉它；想再手动微调用左边延迟偏移"></small>
+  </div>
+  <!-- v24：导入谱包折叠栏（默认收起，点开按包列出各档；v23 是逐行铺在难度区里） -->
+  <div class="impfold" id="impFold">
+    <button type="button" class="fold-h" id="foldH" aria-expanded="false" aria-controls="foldB">
+      <span class="arw" aria-hidden="true">▸</span><span class="fold-t">导入谱包</span><span class="cnt" id="foldCnt">· 空</span>
+      <span class="cur" id="foldCur"></span>
+    </button>
+    <div class="fold-b" id="foldB" hidden>
+      <div id="foldList"></div>
+      <div class="empty" id="foldEmpty">还没有导入谱包：点下面的「导入谱包」选 .osz/.osk 文件就行——在浏览器里解压、带配乐和背景，存在浏览器里刷新还在；也保留单个 .osu/.json 临时导入。</div>
+      <div class="impbar" id="impBar">
+        <button type="button" id="impBtn" title="选 .osz/.osk/.zip 谱包：浏览器里解压，带配乐和背景，存进 IndexedDB 刷新还在；也能选单个 .osu/.json 临时玩">＋ 导入谱包（.osz / .osu）</button>
+        <input type="file" id="impFile" accept=".osz,.osk,.zip,.osu,.json" multiple hidden>
+        <span id="impMsg">选 .osz/.osk 谱包直接导入，存在浏览器里，刷新还在</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="maps/index.js"></script>
+<script>
+(function(){
+  'use strict';
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  var W = cv.width, H = cv.height;
+  var N = 4, LW = W / N, HIT_Y = H - 100, NOTE_H = 20;
+  var COLORS = ['#5b6cff', '#22c1a4', '#f6a623', '#e8663d'];
+  var KEYS = ['d', 'f', 'j', 'k'];
+  var KEYLABEL = ['D', 'F', 'J', 'K'];
+
+  /* =====================================================================
+     一、音乐引擎（Web Audio 实时合成，原创曲，无外部音频文件）
+     ===================================================================== */
+  var AC = null, master = null, musicBus = null, comp = null, noiseBuf = null, hitBus = null, hitComp = null;
+  var ACTIVE = [];
+  var SET = {
+    musicOn: true, vol: 0.45,
+    mul: 1,
+    hitOn: true, hitVol: 0.6, hitType: 'kick', auto: false,  // v21：打击音开关/音量/音色（kick 底鼓 | snare 军鼓 | hat 擦片）、自动演示
+    offset: 0   // v28：延迟偏移（ms，-300..300，5 步进）：+ = 音乐更晚（音符/判定提前），- = 音乐更早
+  };
+  /* v32：外部配乐优先「整首下载 → decodeAudioData 成 AudioBuffer → 按 AC 时间线一次性排程」（http/https/Pages）；
+     file:// 或解码失败才退回 <audio> 元素。原来 <audio> 靠每帧比 currentTime 追时钟、差 45ms 就 seek，而 seek 本身有几十毫秒延迟
+     → 越纠越偏：实测 file:// 每秒 seek 11 次，线上/限速时每 20ms seek 一次、音乐直接卡在 0 不动，重试几次才碰巧对上 */
+  var EXT = { el: null, src: '', failed: false, kind: '', node: null, srcGain: null, startCtx: 0, lastSeek: 0, driftMs: 0, seeks: 0,
+              bufOk: {}, bufLoad: {}, bufFail: {}, bufOrder: [], lastPull: 0, pulls: 0 };
+  var EXT_SRC = 'X-Epsilon.mp3';
+
+  // v32：fetch + decodeAudioData 预解码，同一 src 只解一次并缓存（最多留 2 首解码后的 PCM，防吃内存）；失败记入 bufFail 走元素兜底
+  function extPreload(src, cb){
+    src = src || EXT_SRC;
+    if (EXT.bufOk[src]){ if (cb) cb(true); return; }
+    if (EXT.bufFail[src]){ if (cb) cb(false); return; }
+    if (EXT.bufLoad[src]){ if (cb) EXT.bufLoad[src].cbs.push(cb); return; }
+    if (location.protocol === 'file:'){ EXT.bufFail[src] = true; if (cb) cb(false); return; }   // file:// 下 fetch 拿不到本地文件，直接用元素
+    if (!AC) ensureAudio();
+    if (!AC || !AC.decodeAudioData || typeof fetch !== 'function'){ EXT.bufFail[src] = true; if (cb) cb(false); return; }
+    var rec = { cbs: cb ? [cb] : [], done: false };
+    EXT.bufLoad[src] = rec;
+    var fin = function(buf){
+      if (rec.done) return;
+      rec.done = true;
+      delete EXT.bufLoad[src];
+      if (buf){
+        EXT.bufOk[src] = buf; EXT.bufOrder.push(src);
+        while (EXT.bufOrder.length > 2){
+          var old = EXT.bufOrder.shift();
+          if (old === src){ EXT.bufOrder.push(old); break; }          // 当前这首永不淘汰
+          if (old !== (D() && (D().audioFile || EXT_SRC))) delete EXT.bufOk[old];
+        }
+      } else {
+        EXT.bufFail[src] = true;
+      }
+      for (var i = 0; i < rec.cbs.length; i++){ try { rec.cbs[i](!!buf); } catch (e) {} }
+    };
+    try {
+      fetch(src).then(function(r){
+        if (!r || !r.ok) throw new Error('http ' + (r ? r.status : 0));
+        return r.arrayBuffer();
+      }).then(function(ab){
+        try { AC.decodeAudioData(ab, function(b){ fin(b); }, function(){ fin(null); }); } catch (e2){ fin(null); }
+      })['catch'](function(){ fin(null); });
+    } catch (e){ fin(null); }
+  }
+
+  // v23：按档位切音频源（炼狱用 X-Epsilon.mp3；导入谱包用 maps/<包>/<[General] AudioFilename>）；同一个源加载失败过就不再重试
+  function extAudio(src){
+    src = src || EXT_SRC;
+    if (EXT.el && EXT.src === src) return EXT.failed ? null : EXT.el;
+    if (EXT.el){ try { EXT.el.pause(); } catch (e) {} }
+    EXT.failed = false;
+    try {
+      var el = new Audio();
+      el.preload = 'auto';
+      el.src = src;
+      el.loop = false;
+      el.addEventListener('error', function(){ if (EXT.el === el) EXT.failed = true; });
+      EXT.el = el; EXT.src = src;
+    } catch (e){ EXT.failed = true; return null; }
+    return EXT.el;
+  }
+  function extStop(reset){
+    if (EXT.node){ try { EXT.node.stop(0); } catch (e) {} try { EXT.node.disconnect(); } catch (e) {} EXT.node = null; }
+    if (EXT.srcGain){ try { EXT.srcGain.disconnect(); } catch (e) {} EXT.srcGain = null; }
+    var el = EXT.el; if (!el) return;
+    try { el.pause(); } catch (e) {}
+    if (reset){ try { el.currentTime = 0; } catch (e) {} }
+  }
+  // v32：用解码好的整首 AudioBuffer 起播——音乐位置 = u + audioOffset，按 AC 时间线精确排程（与时钟同一根轴），之后零 seek
+  function extBufStart(){
+    var d = D(), src = d.audioFile || EXT_SRC, b = EXT.bufOk[src];
+    if (!b || !AC) return false;
+    extStop(true);
+    EXT.failed = false; EXT.src = src;
+    var ct = AC.currentTime, ao = d.audioOffset || 0;
+    var want = ((ct * 1000) - S.t0 + ao) / 1000;   // 此刻本该播到的音乐位置（秒）；u 从 -300ms 起跑，所以通常为负
+    var when, off = 0;
+    if (want >= 0){ when = ct + 0.005; off = want; }
+    else { when = ct - want; off = 0; if (when < ct + 0.002) when = ct + 0.002; }
+    var g = AC.createGain(); g.gain.value = 1; g.connect(master);
+    var node = AC.createBufferSource(); node.buffer = b; node.connect(g);
+    try { node.start(when, off); } catch (e) {}
+    EXT.node = node; EXT.srcGain = g; EXT.startCtx = when * 1000 - off * 1000; EXT.kind = 'buf';
+    return true;
+  }
+  function extPlay(){
+    var el = extAudio((D() && D().audioFile) || EXT_SRC); if (!el) return false;   // v23b：跟随当前档位配乐，别回退到炼狱的 X-Epsilon.mp3
+    el.volume = Math.max(0, Math.min(1, SET.vol * 0.9));
+    el.muted = !SET.musicOn;
+    try { var p = el.play(); if (p && p.catch) p.catch(function(){}); } catch (e) {}
+    return true;
+  }
+  function lsGet(k, d){ try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function lsSet(k, v){ try { localStorage.setItem(k, String(v)); } catch (e) {} }
+
+  function makeNoise(){
+    var len = Math.floor(AC.sampleRate * 0.4);
+    var buf = AC.createBuffer(1, len, AC.sampleRate);
+    var ch = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+  function reg(node, stopAt){
+    ACTIVE.push({ n: node, at: stopAt });
+  }
+  function stopAllSound(){
+    for (var i = 0; i < ACTIVE.length; i++){
+      try { ACTIVE[i].n.stop(0); } catch (e) {}
+      try { ACTIVE[i].n.disconnect(); } catch (e) {}
+    }
+    ACTIVE = [];
+  }
+  function ensureAudio(){
+    if (!AC){
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      AC = new Ctx();
+      master = AC.createGain();
+      master.gain.value = SET.musicOn ? SET.vol * 0.9 : 0;
+      comp = AC.createDynamicsCompressor();
+      try { comp.threshold.value = -12; comp.knee.value = 18; comp.ratio.value = 6; comp.attack.value = 0.004; comp.release.value = 0.18; } catch (e) {}
+      musicBus = AC.createGain();
+      musicBus.gain.value = 0.6;
+      musicBus.connect(comp); comp.connect(master); master.connect(AC.destination);
+      noiseBuf = makeNoise();
+      // v21：打击音总线——独立于音乐（音乐关掉/静音时打击音照样响），自带压限防多押叠爆
+      hitBus = AC.createGain();
+      hitBus.gain.value = SET.hitOn ? SET.hitVol * 0.35 : 0;
+      hitComp = AC.createDynamicsCompressor();
+      try { hitComp.threshold.value = -10; hitComp.knee.value = 10; hitComp.ratio.value = 8; hitComp.attack.value = 0.002; hitComp.release.value = 0.12; } catch (e) {}
+      hitBus.connect(hitComp); hitComp.connect(AC.destination);
+    }
+    if (AC.state === 'suspended' && !S.pausedOnce){ AC.resume(); }
+    return AC;
+  }
+  function applyGain(){
+    if (master) master.gain.setTargetAtTime(SET.musicOn ? SET.vol * 0.9 : 0, AC.currentTime, 0.02);
+    if (EXT.el){ EXT.el.volume = Math.max(0, Math.min(1, SET.vol * 0.9)); EXT.el.muted = !SET.musicOn; }
+  }
+  function applyHitGain(){
+    if (hitBus && AC) hitBus.gain.setTargetAtTime(SET.hitOn ? SET.hitVol * 0.35 : 0, AC.currentTime, 0.015);
+  }
+  function mtof(m){ return 440 * Math.pow(2, (m - 69) / 12); }
+
+  function kick(when, v){
+    var o = AC.createOscillator(), g = AC.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(150, when);
+    o.frequency.exponentialRampToValueAtTime(48, when + 0.1);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(v, when + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.19);
+    o.connect(g); g.connect(musicBus);
+    o.start(when); o.stop(when + 0.21);
+    reg(o, when + 0.25);
+  }
+  function snare(when, v){
+    var s = AC.createBufferSource(); s.buffer = noiseBuf;
+    var f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(v, when + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.12);
+    s.connect(f); f.connect(g); g.connect(musicBus);
+    s.start(when); s.stop(when + 0.14);
+    reg(s, when + 0.18);
+    var o = AC.createOscillator(), g2 = AC.createGain();
+    o.type = 'triangle'; o.frequency.value = 185;
+    g2.gain.setValueAtTime(0.0001, when);
+    g2.gain.linearRampToValueAtTime(v * 0.6, when + 0.003);
+    g2.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
+    o.connect(g2); g2.connect(musicBus);
+    o.start(when); o.stop(when + 0.09);
+    reg(o, when + 0.12);
+  }
+  function hat(when, v){
+    var s = AC.createBufferSource(); s.buffer = noiseBuf;
+    var f = AC.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000;
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(v, when + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.03);
+    s.connect(f); f.connect(g); g.connect(musicBus);
+    s.start(when); s.stop(when + 0.04);
+    reg(s, when + 0.06);
+  }
+
+  // 旋律/贝斯/和弦：每个音都有独立包络（起音→衰减到 0），到点必 stop
+  var PRESET = {
+    lead: { ty: 'square',   g: 1.9,  lp: 1700, atk: 0.006 },
+    bass: { ty: 'triangle', g: 0.85, lp: 520,  atk: 0.006 },
+    pad:  { ty: 'triangle', g: 1.2,  lp: 900,  atk: 0.07  },
+    arp:  { ty: 'sine',     g: 2.2,  lp: 2200, atk: 0.006 }
+  };
+  function tone(when, freq, durMs, role, vol){
+    var P = PRESET[role] || PRESET.arp;
+    var atk = P.atk;
+    // 事件表里的时长单位是毫秒，这里换成秒（之前忘换 → 音符一响几十秒，糊成一片）
+    var dur = Math.max(0.06, Math.min(durMs / 1000, 2.6));
+    var end = when + Math.max(dur, atk + 0.04);
+    var peak = vol * P.g;
+    var o = AC.createOscillator(); o.type = P.ty;
+    o.frequency.setValueAtTime(freq, when);
+    var f = AC.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(Math.min(P.lp, freq * 5), when); f.Q.value = 0.5;
+    var g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(peak, when + atk);
+    g.gain.exponentialRampToValueAtTime(peak * 0.45, when + Math.min(end - when, atk + dur * 0.35));
+    g.gain.exponentialRampToValueAtTime(0.0001, end);
+    o.connect(f); f.connect(g); g.connect(musicBus);
+    o.start(when); o.stop(end + 0.02);
+    reg(o, end + 0.05);
+  }
+  function playEvent(e, when){
+    if (!AC || !musicBus) return;
+    if (e.inst === 'kick') kick(when, e.v);
+    else if (e.inst === 'snare') snare(when, e.v);
+    else if (e.inst === 'hat') hat(when, e.v);
+    else tone(when, mtof(e.f), e.d, e.inst, e.v);
+  }
+
+  /* =====================================================================
+     二、原创合成曲：A 小调 Am–F–C–G 四小节循环
+     每小节 16 个 16 分槽位，音乐事件和谱面共用同一张节拍网格
+     ===================================================================== */
+  var PROG = [
+    { bass: 45, pad: [57, 60, 64], arp: [69, 72, 76] },   // Am
+    { bass: 41, pad: [53, 57, 60], arp: [65, 69, 72] },   // F
+    { bass: 36, pad: [48, 52, 55], arp: [60, 64, 67] },   // C
+    { bass: 43, pad: [55, 59, 62], arp: [67, 71, 74] }    // G
+  ];
+
+  // 乐曲段落（bar 数）——前 2 小节为 prep（只剩节拍，给谱面留出起跑空档）
+  // 注：叠切技乱改用 buildDanMusic（谱面驱动）；这里的段落模板只给入门版之外的旧逻辑留档，不再用于 dan
+  var SONG_SECS = [
+    { k: 'pre',    n: 2 },
+    { k: 'intro',  n: 4 },
+    { k: 'a8',     n: 4 },
+    { k: 'a16',    n: 4 },
+    { k: 'break',  n: 4 },
+    { k: 'chorus', n: 8 },
+    { k: 'climax', n: 8 },
+    { k: 'build',  n: 4 },
+    { k: 'final',  n: 8 },
+    { k: 'outro',  n: 4 }
+  ];
+  // 入门版段落：2 小节 prep + 30 小节轻量伴奏
+  var EASY_SECS = [
+    { k: 'pre',  n: 2 },
+    { k: 'easy', n: 30 }
+  ];
+
+  function buildMusic(bpm, easy){
+    var secs = easy ? EASY_SECS : SONG_SECS;
+    var beat = 60000 / bpm, step = beat / 4, bar = beat * 4;
+    var ev = [];
+    function add(t, inst, v, f, d){
+      ev.push({ t: t, inst: inst, v: v, f: f || 0, d: d || 0 });
+    }
+    function chordPad(t0, c, vol){
+      for (var i = 0; i < c.pad.length; i++) add(t0, 'pad', vol, c.pad[i], bar * 0.8);
+    }
+    function bass8(t0, c, vol){
+      for (var i = 0; i < 8; i++) add(t0 + i * 2 * step, 'bass', vol, c.bass + (i % 2 ? 12 : 0), step * 1.2);
+    }
+    function lead8(t0, c, vol){
+      var seq = [0, 1, 2, 1, 0, 1, 2, 1];
+      for (var i = 0; i < 8; i++) add(t0 + i * 2 * step, 'lead', vol, c.arp[seq[i]], step * 1.1);
+    }
+    function lead16(t0, c, vol, up){
+      var seq = up ? [0, 1, 2, 1, 0, 1, 2, 0, 0, 1, 2, 1, 0, 1, 2, 0] : [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1];
+      for (var i = 0; i < 16; i++) add(t0 + i * step, 'lead', vol * (i % 4 === 0 ? 1.25 : 0.85), c.arp[seq[i]], step * 0.62);
+    }
+    var b = 0;
+    for (var si = 0; si < secs.length; si++){
+      var s = secs[si];
+      for (var bi = 0; bi < s.n; bi++, b++){
+        var c = PROG[b % 4], t0 = b * bar;
+        var k;
+        if (s.k === 'pre'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.55, 0);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'hat', 0.10, 0);
+        } else if (s.k === 'intro'){
+          for (k = 0; k < 4; k++) if (k % 2 === 0) add(t0 + k * beat, 'kick', 0.6, 0);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'hat', 0.12, 0);
+          chordPad(t0, c, 0.05);
+          if (bi >= 2) lead8(t0, c, 0.10);
+        } else if (s.k === 'a8'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.75, 0);
+          add(t0 + beat, 'snare', 0.32, 0); add(t0 + 3 * beat, 'snare', 0.32, 0);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'hat', 0.14, 0);
+          bass8(t0, c, 0.20); lead8(t0, c, 0.11);
+        } else if (s.k === 'a16'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.78, 0);
+          add(t0 + beat, 'snare', 0.34, 0); add(t0 + 3 * beat, 'snare', 0.34, 0);
+          for (k = 0; k < 16; k++) add(t0 + k * step, 'hat', k % 2 ? 0.07 : 0.12, 0);
+          bass8(t0, c, 0.20); lead16(t0, c, 0.09, bi % 2 === 1);
+        } else if (s.k === 'break'){
+          add(t0, 'kick', 0.7, 0);
+          add(t0 + 2 * beat, 'kick', 0.5, 0);
+          chordPad(t0, c, 0.07);
+          add(t0, 'bass', 0.16, c.bass, beat * 2.5);
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'lead', 0.08, c.arp[(k * 2) % 3], beat * 0.55);
+        } else if (s.k === 'chorus'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.85, 0);
+          add(t0 + beat, 'snare', 0.40, 0); add(t0 + 3 * beat, 'snare', 0.40, 0);
+          for (k = 0; k < 16; k++) add(t0 + k * step, 'hat', k % 2 ? 0.09 : 0.14, 0);
+          bass8(t0, c, 0.22); lead16(t0, c, 0.10, bi % 4 >= 2);
+          chordPad(t0, c, 0.035);
+        } else if (s.k === 'climax'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.88, 0);
+          add(t0 + beat, 'snare', 0.42, 0); add(t0 + 3 * beat, 'snare', 0.42, 0);
+          for (k = 0; k < 16; k++) add(t0 + k * step, 'hat', k % 2 ? 0.10 : 0.15, 0);
+          bass8(t0, c, 0.23); lead16(t0, c, 0.10, bi % 2 === 0);
+          chordPad(t0, c, 0.035);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'arp', 0.05, c.arp[(k % 3)] + 12, step * 1.0);
+        } else if (s.k === 'build'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.8 + bi * 0.03, 0);
+          if (bi < 2){ for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'hat', 0.13, 0); }
+          else { for (k = 0; k < 16; k++) add(t0 + k * step, 'snare', 0.12 + bi * 0.05 + k * 0.008, 0); }
+          bass8(t0, c, 0.2);
+          if (bi === 3) lead16(t0, c, 0.11, false);
+          else lead8(t0, c, 0.1);
+        } else if (s.k === 'final'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.92, 0);
+          add(t0 + beat, 'snare', 0.44, 0); add(t0 + 3 * beat, 'snare', 0.44, 0);
+          for (k = 0; k < 16; k++) add(t0 + k * step, 'hat', k % 2 ? 0.11 : 0.16, 0);
+          bass8(t0, c, 0.24); lead16(t0, c, 0.11, bi % 2 === 0);
+          chordPad(t0, c, 0.04);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'arp', 0.055, c.arp[k % 3] + 12, step * 1.0);
+        } else if (s.k === 'outro'){
+          if (bi === 0){
+            add(t0, 'kick', 0.8, 0); chordPad(t0, c, 0.08); add(t0, 'bass', 0.18, c.bass, beat * 2.5);
+            for (k = 0; k < 4; k++) add(t0 + k * beat, 'lead', 0.09, c.arp[(k * 2) % 3], beat * 0.55);
+          } else if (bi === 1){
+            add(t0, 'kick', 0.8, 0); chordPad(t0, c, 0.08); add(t0, 'bass', 0.18, c.bass, beat * 2.5);
+          } else if (bi === 2){
+            chordPad(t0, c, 0.07);
+            for (k = 0; k < 3; k++) add(t0, 'arp', 0.07, c.arp[k], bar * 0.6);
+          } else {
+            for (k = 0; k < 3; k++) add(t0, 'arp', 0.10, c.arp[k], bar * 1.1);
+            add(t0, 'bass', 0.2, c.bass, bar * 1.1);
+            add(t0, 'kick', 0.9, 0);
+          }
+        } else if (s.k === 'easy'){
+          for (k = 0; k < 4; k++) add(t0 + k * beat, 'kick', 0.62, 0);
+          add(t0 + beat, 'snare', 0.22, 0); add(t0 + 3 * beat, 'snare', 0.22, 0);
+          for (k = 0; k < 8; k++) add(t0 + k * 2 * step, 'hat', 0.11, 0);
+          bass8(t0, c, 0.16); lead8(t0, c, 0.10);
+          chordPad(t0, c, 0.03);
+        }
+      }
+    }
+    ev.sort(function(x, y){ return x.t - y.t; });
+    return ev;
+  }
+
+  /* =====================================================================
+     二·补 谱面驱动配乐（叠切技乱）——v10
+     以前的固定 16 分模板音乐在「乱」段（32 分错位）、喘息小节、叠键的位置对不上，
+     听起来就是虚空采音。现在旋律 / 贝斯 / 鼓全部按谱面事件逐个生成：
+       · 每个谱面事件必发一个主旋律音：按轨道取和弦内音（1→arp[0] 2→arp[1] 3→arp[2] 4→arp[0]+12）
+         叠键就同时发好几个音 → 谱面是双押/三押，声音也是和弦
+       · 落在正拍的事件加 kick、落 2/4 拍加 snare、落 8 分加 hat、落 32 分错位格给轻 hat
+       · 每个事件还带一个贝斯音（正拍根音，其余高八度）
+       · 每小节发一次和弦 pad 垫底；事件 ≤ 8 的喘息小节 pad 更响、其余声部自然留白
+     ===================================================================== */
+  var DAN_ROLE = { intro: 'arp', die1: 'lead', qie1: 'lead', ji1: 'arp', luan1: 'arp', shatter1: 'lead', die2: 'lead', qie2: 'arp', calm: 'arp', ji2: 'arp', luan2: 'arp', build: 'lead', final: 'lead', shatter2: 'lead', die3: 'lead', shatter3: 'arp', outro: 'arp' };
+  var DAN_OCT  = { final: 12, shatter2: 12, shatter3: 12 }; // 高潮（final / 碎核 II·III）提八度
+  function buildDanMusic(bpm){
+    var beat = 60000 / bpm, step = beat / 4, bar = beat * 4;
+    var ev = [];
+    function add(t, inst, v, f, d){ ev.push({ t: t, inst: inst, v: v, f: f || 0, d: d || 0 }); }
+    var b = 0, k;
+    // pre 2 小节：预备拍（谱面还没开始）
+    for (var pb = 0; pb < 2; pb++, b++){
+      var p0 = b * bar;
+      for (k = 0; k < 4; k++) add(p0 + k * beat, 'kick', 0.55, 0);
+      for (k = 0; k < 8; k++) add(p0 + k * 2 * step, 'hat', 0.10, 0);
+    }
+    for (var si = 0; si < DAN_SECTIONS.length; si++){
+      var sec = DAN_SECTIONS[si], sk = sec.k;
+      var role = DAN_ROLE[sk] || 'lead', oct = DAN_OCT[sk] || 0;
+      var secBar0 = b;
+      for (var bi = 0; bi < sec.bars.length; bi++, b++){
+        var str = sec.bars[bi], c = PROG[b % 4], t0 = b * bar;
+        var gu = bar / str.length;     // 16 格 = 16 分音符；32 格 = 32 分音符（错位散打）
+        var unit = 16 / str.length;
+        var cnt = 0, ci;
+        for (ci = 0; ci < str.length; ci++) if (str.charAt(ci) !== '.') cnt++;
+        var breath = cnt <= 8;
+        for (ci = 0; ci < c.pad.length; ci++) add(t0, 'pad', breath ? 0.075 : 0.04, c.pad[ci], bar * (breath ? 1.05 : 0.92));
+        for (var i = 0; i < str.length; i++){
+          var lanes = TOKENS[str.charAt(i)];
+          if (!lanes) continue;
+          var when = t0 + i * gu;
+          var pos = i * unit;                              // 0..16 的 16 分坐标
+          var near = Math.abs(pos - Math.round(pos)) < 0.01;
+          var p4 = near ? Math.round(pos) % 4 : -1;
+          // 主旋律：按轨道给和弦内音；叠键 = 同时发多个音
+          // 主旋律音量比鼓更突出一点，正拍事件再加重（重音 = 谱面重拍）；叠键按音数开方归一，免得多押糊成一团
+          var tv = 0.145 / Math.sqrt(lanes.length);
+          if (p4 === 0) tv *= 1.25;
+          for (var q = 0; q < lanes.length; q++){
+            var ln = lanes[q];
+            var fq = (ln === 3 ? c.arp[0] + 12 : c.arp[ln]) + oct;
+            add(when, role, tv, fq, gu * (lanes.length > 1 ? 0.9 : 1.15));
+          }
+          // 贝斯：跟事件走（正拍给根音，其余给高八度）
+          add(when, 'bass', p4 === 0 ? 0.18 : 0.11, c.bass + (p4 === 0 ? 0 : 12), gu * 1.05);
+          // 鼓：重音只落在谱面事件上
+          if (p4 === 0) add(when, 'kick', 0.74, 0);
+          else if (p4 === 2) add(when, 'snare', 0.27, 0);
+          else if (near && Math.round(pos) % 2 === 0) add(when, 'hat', 0.12, 0);
+          else add(when, 'hat', 0.042, 0);   // 32 分错位格：轻 hat 再压低，别糊掉错位手感（WorkBuddy 建议）
+        }
+      }
+      // 长条（hold）：头部一个持续音撑满整条（时长 = 长条长度），尾点给一记轻 hat 收尾
+      var hs = sec.holds || [];
+      for (var hi = 0; hi < hs.length; hi++){
+        var h = hs[hi], hbAbs = secBar0 + h[0], hc = PROG[hbAbs % 4], hcell = bar / 64;
+        var hth = hbAbs * bar + h[1] * hcell, hdh = h[2] * hcell;
+        var hm = h[3], hcnt = 0;
+        for (k = 0; k < 4; k++) if (hm & (1 << k)) hcnt++;
+        var htv = 0.145 / Math.sqrt(hcnt) * 0.95;
+        for (k = 0; k < 4; k++){
+          if (!(hm & (1 << k))) continue;
+          var hfq = (k === 3 ? hc.arp[0] + 12 : hc.arp[k]) + oct;
+          add(hth, role, htv, hfq, hdh);           // 持续主旋律音
+        }
+        add(hth, 'bass', 0.16, hc.bass, hdh);      // 持续根音
+        if ((h[1] / 4) % 4 === 0) add(hth, 'kick', 0.74, 0); else add(hth, 'hat', 0.12, 0);
+        add(hth + hdh, 'hat', 0.10, 0);            // 尾巴收束
+      }
+    }
+    ev.sort(function(x, y){ return x.t - y.t; });
+    return ev;
+  }
+
+  /* =====================================================================
+     三、谱面
+     记谱：'.' 空；1-4 单键。字母是同一时刻的叠键组合：
+       a=1-2  b=1-3  c=1-4(外)  d=2-3(内)  e=2-4  f=3-4
+       A=1-2-3  B=1-2-4  C=1-3-4  D=2-3-4  Z=1-2-3-4(四押)
+     每小节 16 个 16 分槽位，与音乐小节严格对齐。
+     ===================================================================== */
+  var TOKENS = {
+    '1': [0], '2': [1], '3': [2], '4': [3],
+    'a': [0, 1], 'b': [0, 2], 'c': [0, 3], 'd': [1, 2], 'e': [1, 3], 'f': [2, 3],
+    'A': [0, 1, 2], 'B': [0, 1, 3], 'C': [0, 2, 3], 'D': [1, 2, 3],
+    'Z': [0, 1, 2, 3]
+  };
+
+  // 叠切技乱 · 120 小节（≈3 分 18 秒）× 三段碎核：参考 osu!mania 两张 4K 谱（FUNKY SUMMER BEACH [NSV] 4.02★ / INFiNiTE ENERZY 180BPM）重写
+  //   切 = 16 分单键楼梯/交互（1234 上下行、12/21/34 对点），16 分处绝不连按同一个键
+  //   叠 = 双押/三押/四押和弦（a=12 b=13 c=14 d=23 e=24 f=34 A=123 B=124 C=134 D=234 Z=1234）
+  //   技 = 和弦 trill 成对（af↔be / cd↔be 双手交替）+ 三押夹单键的 handstream（A4 / C2）
+  //   乱 = 散打：32 分网格上的错位拍（一格 32 字符，半格 = 32 分音符）——空拍、同步切、不对称键形
+  //   碎核 = 64 分网格上的碎拍（一格 64 字符，一格 ≈25ms）：16 分骨架 + 32 分连打（最短 50.7ms 一格）、切分空拍、3 格三连音步、双押/三押重音；shatter1→2→3 逐段加一档
+  //   呼吸 = 各段中的稀疏喘息小节（事件 ≤ 8）+ 中段 calm 4 小节轻段，别全程顶满
+  //   长条 = hold 音符（每段可选 holds: [小节, 起始 64 格, 长度 64 格, 轨道掩码]）：头判按下、尾巴要按住到点（Simple 判定：窗口内松手 Perfect/Good，提前松算 Miss）；按住期间该轨不再出键；碎核段不放长条
+  // v17 段落主线：intro(4) → die1 叠I → qie1 切I → ji1 技I → luan1 乱I → shatter1 碎核I → die2 叠II → qie2 切II → calm 喘息 4 → ji2 技II → luan2 乱II → build 4 → final 四技合 → shatter2 碎核II → die3 叠III → shatter3 碎核III → outro 4 = 120 小节（v17：叠/切/技/乱/碎核段键型照 4 张参考谱网格重写）
+  var DAN_SECTIONS = [
+    { k: 'intro', bars: [
+      "3...4...2...3...",
+      "1.3.1.2.4.2.4.3.",
+      "a...4.3.a...4.3.",
+      "d...2.1.e...1.4.",
+    ], holds: [[2, 36, 12, 4], [3, 4, 8, 1]] },
+    { k: 'die1', bars: [
+      "afafa3a4a343c2b4",
+      "afafa423e142b413",
+      "ebebe134a3c2f123",
+      "cdcdc231e342b432",
+      "bebeb4a3c234a3e1",
+      "ebebe312b4d4a314",
+      "dcdcd4a3e121f234",
+      "afafa341d4b2c321",
+    ] },
+    { k: 'qie1', bars: [
+      "24a3142134a41342",
+      "41f1241342f13142",
+      "13c2413424a31241",
+      "34a4131421d42413",
+      "12b434b242f134a4",
+      "31f1312123c312f1",
+      "d1d14212f1d423c3",
+      "c2f214d4b2b2f12f",
+    ] },
+    { k: 'ji1', bars: [
+      "a.3.a.c.4.f.3.e.",
+      "f.c.b.a.d.f.e.2.",
+      "c..3..1..2..3.2.",
+      "C..2..4..3..2.3.",
+      "c...f...4.1.f...",
+      "D..1..3..2..1.2.",
+      "f123412341234123",
+      "c.d.c.d.c.d.c.d4",
+    ], holds: [[0, 0, 16, 8], [0, 16, 16, 4], [0, 32, 16, 2], [0, 48, 16, 1], [1, 0, 16, 2], [1, 16, 16, 8], [1, 32, 16, 1], [1, 48, 16, 4], [4, 8, 8, 1], [4, 20, 8, 2], [4, 32, 8, 4], [4, 44, 8, 2], [4, 56, 8, 1]] },
+    { k: 'luan1', bars: [
+      "a.3.c.23a.3.c.2.",
+      "f.2.b.41f.1.d.c.",
+      "1.3.e.14b.2.f.1.",
+      "e.3.a.343.1.e.3.",
+      "f.1.d.41e.3.a.3.",
+      "c.3.a.42c.3.a.e.",
+      "4.......2...a...",
+      "41..41..41..2.4.",
+    ], holds: [[6, 0, 32, 4]] },
+    { k: 'shatter1', bars: [
+      "a...3...1...2...4.1.2.3.....4...d...1...2.4.3.1.....4...2...3...",
+      "e.1.2...4...3...1...2...b...4.3.1...4...2...3...a...4.2.3...4...",
+      "d...1.2.3.4.1...3.......2.4.3...c.2.1...3.......2...4...3.1.2.3.",
+      "a...4...2...3.1.2...4.1.2...4...b...4.2.1...3.2.c...3...4...1.2.",
+      "b.4.1.2.4...1...3...4.2.3...1...f.2.3...4...2...3.4.2...3...4...",
+      "a...3...2...4...1...2...4.1.d.1.2...3...4.2.3.4.a...4...1...2.4.",
+      "b..4..3..1..4...2...1...3...2.4.d...1...3...4...2..3..1..2..4...",
+      "b...2...1...3.2.4.1.2...c...3...1.2.3.4.2...3...4...d...1...2.4.",
+    ] },
+    { k: 'die2', bars: [
+      "afafa3c2f123c2b4",
+      "afafa314b2c2f132",
+      "cdcdc2f1e343a412",
+      "fafaf123c2b4d143",
+      "a31D12C2C2b4A4dc",
+      "32C21D1dc2f14dcd",
+      "14A43a4be3c2C2c2",
+      "3a32b2b2b2b2b2b2",
+    ], holds: [[7, 0, 64, 8]] },
+    { k: 'qie2', bars: [
+      // v30：首拍原为 "C.3B..."（D/J/K 三押），K 与上一小节长条尾 87567.568ms 同轨同毫秒叠键 → 删 K，C→b（D/J 双押）
+      "b.3B.3B.1D.2C.cd",
+      "c2f1d1d1d1d1d4d1",
+      "d.d1d4d4d4d1d1d4",
+      "d1f.c2c2c2c2b2b2",
+      "b4a3a3a3a.afa.fa",
+      "f2c2b2b2b2b2c2f1",
+      "d.31f1f1f1f1d1d1",
+      "d4d4a3c3e1d1d4d4",
+    ] },
+    { k: 'calm', bars: [
+      "....3...4...4...",
+      "..2...3...3...1.",
+      "3.4..3..3.4..4..",
+      "4.1.2.4.4.4.1.4.",
+    ], holds: [[0, 0, 64, 1], [1, 0, 64, 8], [2, 12, 8, 2], [3, 4, 16, 4]] },
+    { k: 'ji2', bars: [
+      "a.3.a.c.4.f.3.e.",
+      "f.c.b.a.d.f.e.2.",
+      "1..3..1..2..3.2.",
+      "b.1.b.f.a.e.c.d.",
+      "b...a...1.4.a...",
+      "a341234123412341",
+      "4.a.b.c.c.f.d.4.",
+      "a34af2b4a32fa3e1",
+    ], holds: [[0, 0, 16, 8], [0, 16, 16, 4], [0, 32, 16, 2], [0, 48, 16, 1], [1, 0, 16, 2], [1, 16, 16, 8], [1, 32, 16, 1], [1, 48, 16, 4], [2, 0, 16, 10], [4, 8, 8, 8], [4, 20, 8, 4], [4, 32, 8, 2], [4, 44, 8, 4], [4, 56, 8, 8], [6, 24, 8, 6]] },
+    { k: 'luan2', bars: [
+      "d.4.a.34b.2.c.2.",
+      "f.2.c.31f.2.c.b.",
+      "2.1.e.34b.2.c.3.",
+      "a.4.b.242.3.c.2.",
+      "2.4231..c.cdc.3.",
+      "2.c.3.3.1.a.cdcd",
+      "c.4.a.34d.4.a.3.",
+      "3.2.b.41e.3.a.Z.",
+    ] },
+    { k: 'build', bars: [
+      "c..3..4.1.2.4.34",
+      "..1..3.14.3..2.4",
+      "..3..1.4..3.4132",
+      "..4..3.14.3.2..4",
+    ] },
+    { k: 'final', bars: [
+      "afafa3a4a343c2b4",
+      "afafa341e324b231",
+      "31d4213241d12413",
+      "12c2312413c24213",
+      "a.3.a.c.4.f.3.e.",
+      "f.c.b.a.d.f.e.2.",
+      "42f1324312f23124",
+      "d.1.e.313.4.a.Z.",
+    ], holds: [[4, 0, 16, 8], [4, 16, 16, 4], [4, 32, 16, 2], [4, 48, 16, 1], [5, 0, 16, 2], [5, 16, 16, 8], [5, 32, 16, 1], [5, 48, 16, 4]] },
+    { k: 'shatter2', bars: [
+      "b.2.4.3.2...4...a.3.1.4.3...1...d...4.2.3.4.1...3...4...2.1.4.2.",
+      "c...3.1.2.3.4...1...2...4.1.2...b...4...1.2.4.1.2...3...4...1...",
+      "d..1..3..2..4.3.1.4.2...b...4...3.2.4.3.2...4...a.3.1...f...2...",
+      "c...3...1.2.4.1.f...2.3.4...2...1...3...2...b.4.1.3.4...1...2.3.",
+      "e.1.4.3.....1...4...3.2.1.4.2...b...4.3.2.4.3...2...f...1.3.2...",
+      "b...4...3...1...2.3.1.2.f.1.....4...d...1...3.2.4.3.1...4...2...",
+      "f...1.3.4.1.2.3.e...1...2...4.3.c...2...4.1.3.4.1...3...2...1...",
+      "d.4.3...1...4.2.1.3.4...2...3...c.2.1.4.2...3...e...1.2.3.1.4.2.",
+    ] },
+    { k: 'die3', bars: [
+      "c24A41D1D1e3B3af",
+      "13B32C2fa3c21faf",
+      "23B31D1D13B3ebeb",
+      "24A43a4be3c2C2c2",
+      "f13B34A4A4b2C2cd",
+      "12C21D1dc2f14dcd",
+      "42C21f2be1d4A4d4",
+      "2f2f2f2f2f2f2f2f",
+    ], holds: [[7, 0, 64, 1]] },
+    { k: 'shatter3', bars: [
+      // v30：首拍原为 "a.3.2..."（D/F 双押），D 与上一小节长条尾 178378.378ms 同轨同毫秒叠键 → 删 D，a→2（F 单键）
+      "2.3.2.4.1.3...2.c.3.1.2.3...1...d.4.2.1.4.2.1...D...1...3.4.2.1.",
+      "D...1.3.2.4.3...a.4.1.2.3.1.2...4...3.2.4.1.2.3.c...2...4...1...",
+      "e..3..2..4..1..3..4..2..c...3.4.2.1.4.3.2...f...1...3...c.2.1...",
+      "d.4.3.1.2...3...B...3.1.4.3.1.4.b...2...1.3.4.2.1...e...3...2.4.",
+      "d...1...2.3.1.2.3.1.2...c.3.4...1.2.4.1.3...4...a.3.1.4.3...1...",
+      "d.4.3.2.4.1.3...e.1.4.3.1...4...A...4.1.2.4.3.2.f...1...3.4.1.2.",
+      "c...3.1.2.3.1.2.3...a.4.2.3.4.2.3...1...e.1.4.3.1...4...3...1...",
+      "d.4.3.2...4.3.2.1...4.3.1.2.3...a.4.2.1.4...3.1.2.4.b...4...3.1.",
+    ] },
+    { k: 'outro', bars: [
+      "e...b...e...b...",
+      "D...B...A...C...",
+      "a.3.f.2.a.4.f.1.",
+      "Z...Z...........",
+    ], holds: [[0, 56, 4, 1], [3, 32, 32, 9]] },
+  ];
+
+  // 炼狱·Epsilon 原谱直录：osu!mania 4K BeatmapID 2259547 『Dan ~ REFORM ~ 2nd Pack』/ Thaumiel / ~ EXTRA-EPSILON ~ (Marathon)
+  //   源数据 = 炽翎 2026-12-27 给的完整谱面（9,703 objects / 407.87s / OD9 HP8.5 CS4 / 3 根长条）；这里只换成紧凑格式，时间与轨位 1:1 不改一个毫秒
+  //   EPS_EV = [与本条判定点的时间差 ms, 轨位掩码]（bit0=轨0 D · bit1=F · bit2=J · bit3=K），按时间升序；第一条的差值 = 绝对时间 2521ms
+  //   原谱本身就带 2–15ms 的碎步连打（350 BPM 段的 32 分 21ms / 14ms 四连滚），原样保留
+  var EPS_EV = [[2521,1],[79,2],[79,4],[158,2],[79,8],[158,8],[79,2],[158,1],[79,4],[79,8],[79,2],[79,8],[158,1],[79,2],[79,4],[158,2],[79,8],[158,8],[79,2],[158,1],[79,4],[79,8],[79,2],[79,9],[79,2],[79,15],[80,6],[79,13],[79,8],[79,7],[79,11],[79,4],[79,12],[79,15],[79,2],[79,5],[79,12],[79,15],[79,3],[79,6],[79,4],[79,15],[79,10],[79,7],[79,8],[79,7],[79,11],[79,4],[79,12],[79,15],[79,2],[79,3],[79,12],[79,15],[79,3],[79,10],[79,4],[79,15],[79,10],[80,7],[79,8],[79,7],[79,11],[79,4],[79,6],[79,15],[79,1],[79,3],[79,12],[79,15],[79,3],[79,6],[79,8],[79,15],[79,6],[79,13],[79,10],[79,7],[79,11],[79,4],[79,13],[79,11],[79,6],[79,11],[79,12],[79,13],[79,6],[79,9],[79,6],[79,15],[79,10],[79,5],[80,10],[79,7],[79,12],[79,3],[79,12],[79,7],[79,12],[79,11],[79,3],[79,13],[79,10],[79,13],[79,3],[79,13],[79,6],[79,9],[79,12],[79,11],[79,6],[79,9],[79,6],[79,13],[79,3],[79,13],[79,12],[79,7],[79,10],[79,7],[79,9],[79,15],[79,6],[79,9],[80,6],[79,11],[79,12],[79,3],[79,5],[79,15],[79,6],[79,9],[79,3],[79,7],[79,10],[79,9],[79,6],[79,15],[79,5],[79,3],[79,12],[79,11],[79,6],[79,9],[79,6],[79,15],[79,5],[79,10],[79,12],[79,7],[79,10],[79,5],[79,12],[79,15],[79,3],[79,12],[79,9],[80,7],[79,6],[79,10],[79,5],[79,11],[79,6],[79,11],[79,6],[79,11],[79,5],[79,7],[79,10],[79,15],[79,5],[79,3],[79,12],[79,11],[79,6],[79,13],[79,3],[79,13],[79,10],[79,7],[79,5],[79,11],[79,12],[79,11],[79,6],[79,7],[79,9],[79,6],[79,12],[79,11],[80,5],[79,10],[79,5],[79,11],[79,6],[79,13],[79,10],[79,7],[79,9],[79,11],[79,6],[79,11],[79,12],[79,7],[79,10],[79,7],[79,13],[79,3],[79,12],[79,15],[79,7],[79,11],[79,6],[79,13],[79,10],[79,7],[79,12],[79,15],[79,3],[79,5],[79,10],[79,7],[80,12],[79,3],[79,12],[79,7],[79,9],[79,7],[79,10],[79,13],[79,10],[79,7],[79,12],[79,15],[79,6],[79,3],[79,12],[79,11],[79,12],[79,3],[79,12],[79,11],[79,3],[79,13],[79,6],[79,11],[79,5],[79,11],[79,12],[79,15],[79,3],[79,5],[79,10],[79,7],[79,10],[80,5],[79,10],[79,15],[79,6],[79,9],[79,12],[79,7],[79,10],[79,5],[79,10],[79,15],[79,6],[79,9],[79,6],[79,11],[79,12],[79,3],[79,5],[79,15],[79,10],[79,5],[79,6],[79,11],[79,12],[79,3],[79,6],[79,15],[79,12],[79,3],[79,6],[79,13],[79,3],[79,6],[80,9],[79,11],[79,5],[79,14],[79,6],[79,11],[79,5],[79,7],[79,12],[79,15],[79,10],[79,5],[79,6],[79,15],[79,10],[79,13],[79,3],[79,13],[79,10],[79,7],[79,10],[79,13],[79,6],[79,11],[79,6],[79,13],[79,6],[79,3],[79,5],[79,11],[79,12],[79,3],[79,12],[80,11],[79,12],[79,7],[79,3],[79,14],[79,5],[79,11],[79,6],[79,8],[632,4],[632,1],[79,6],[79,8],[79,2],[79,15],[79,4],[79,11],[79,12],[80,3],[79,13],[79,2],[79,12],[79,11],[79,4],[79,2],[79,4],[79,15],[79,2],[79,8],[79,4],[79,15],[79,2],[79,11],[79,12],[79,3],[79,14],[79,1],[79,12],[79,11],[79,4],[79,1],[79,4],[79,15],[79,1],[79,2],[79,4],[79,15],[79,2],[79,13],[79,10],[79,5],[80,11],[79,4],[79,10],[79,13],[79,2],[79,1],[79,4],[79,15],[79,2],[79,8],[79,2],[79,15],[79,4],[79,11],[79,6],[79,5],[79,11],[79,4],[79,10],[79,13],[79,1],[79,2],[79,4],[79,15],[79,2],[79,1],[79,4],[79,15],[79,2],[79,13],[79,6],[79,5],[79,11],[80,4],[79,3],[79,13],[79,2],[79,4],[79,8],[79,15],[79,1],[79,2],[79,4],[79,15],[79,2],[79,13],[79,6],[79,9],[79,7],[79,8],[79,6],[79,11],[79,4],[79,8],[79,4],[79,15],[79,2],[79,4],[79,2],[79,15],[79,4],[79,11],[79,12],[79,3],[79,13],[80,2],[79,5],[79,11],[79,4],[79,8],[79,2],[79,13],[79,2],[79,8],[79,4],[79,15],[79,2],[79,15],[79,13],[79,2],[79,15],[79,5],[79,10],[79,13],[79,7],[79,9],[79,6],[79,13],[79,2],[79,3],[79,12],[79,15],[158,2],[158,2],[158,2],[80,4],[158,4],[158,4],[79,8],[158,2],[79,4],[79,8],[158,4],[158,4],[158,2],[79,4],[158,4],[158,4],[79,2],[79,4],[79,1],[79,2],[79,4],[158,4],[158,4],[158,2],[79,4],[159,4],[158,4],[79,8],[158,2],[79,4],[79,8],[158,4],[158,4],[158,2],[79,4],[158,4],[158,4],[79,2],[79,4],[79,1],[79,2],[79,4],[158,4],[158,4],[158,2],[79,4],[159,4],[158,4],[79,8],[158,2],[79,4],[79,8],[158,4],[158,4],[158,2],[79,4],[158,4],[158,4],[79,2],[79,4],[79,1],[79,2],[79,4],[158,4],[158,4],[158,2],[79,4],[159,4],[158,4],[79,8],[158,2],[79,4],[79,8],[158,4],[158,4],[158,2],[79,4],[158,4],[158,4],[79,11],[158,9],[79,6],[79,15],[158,6],[158,15],[158,5],[79,10],[79,1],[79,14],[159,12],[79,15],[158,7],[79,11],[79,15],[158,12],[158,15],[158,3],[79,12],[79,1],[79,14],[158,12],[79,15],[79,12],[79,7],[79,11],[79,15],[158,6],[158,15],[158,5],[79,10],[79,1],[79,14],[159,12],[79,15],[158,7],[79,11],[79,15],[158,12],[158,15],[158,3],[79,12],[79,1],[79,14],[158,12],[79,15],[79,12],[79,7],[79,11],[79,15],[158,6],[158,15],[158,5],[79,10],[79,1],[79,14],[159,12],[79,15],[158,7],[79,11],[79,15],[158,12],[158,15],[158,3],[79,12],[79,1],[79,14],[158,12],[79,15],[79,12],[79,7],[79,11],[79,15],[158,6],[158,15],[158,5],[79,10],[79,1],[79,14],[158,12],[80,15],[158,7],[79,11],[79,15],[158,11],[79,5],[79,15],[79,10],[79,6],[79,13],[79,11],[79,7],[79,9],[79,14],[79,15],[79,15],[79,15],[79,7],[79,15],[158,4],[316,4],[316,6],[317,12],[158,1],[158,4],[316,4],[316,6],[316,5],[158,8],[158,4],[316,4],[158,2],[158,4],[317,4],[158,1],[158,4],[316,4],[158,2],[158,4],[316,4],[158,8],[158,4],[316,4],[316,5],[317,6],[158,4],[158,4],[158,8],[158,12],[316,6],[316,12],[316,4],[316,4],[316,6],[316,12],[159,10],[158,4],[158,2],[158,4],[158,10],[79,4],[79,2],[79,4],[79,2],[158,2],[79,4],[79,15],[79,7],[79,11],[79,12],[79,11],[79,5],[79,11],[79,6],[79,13],[79,12],[79,15],[79,12],[79,11],[79,6],[79,15],[79,9],[80,15],[79,5],[79,14],[79,12],[79,11],[79,3],[79,13],[79,6],[79,13],[79,3],[79,15],[79,6],[79,11],[79,5],[79,15],[79,10],[79,15],[79,5],[79,11],[79,12],[79,7],[79,3],[79,13],[79,10],[79,15],[79,12],[79,7],[79,3],[79,7],[79,12],[79,11],[79,5],[80,15],[79,10],[79,7],[79,3],[79,13],[79,6],[79,13],[79,10],[79,15],[79,5],[79,11],[79,6],[79,13],[79,6],[79,11],[79,12],[79,15],[79,3],[79,13],[79,10],[79,13],[79,6],[79,11],[79,12],[79,11],[79,3],[79,15],[79,12],[79,11],[79,5],[79,15],[79,10],[79,15],[80,5],[79,11],[79,12],[79,15],[79,3],[79,15],[79,12],[79,11],[79,5],[79,15],[79,10],[79,13],[79,3],[79,15],[79,12],[79,11],[79,6],[79,13],[79,10],[79,7],[79,5],[79,11],[79,12],[79,7],[79,3],[79,15],[79,12],[79,11],[79,6],[79,15],[79,6],[79,15],[79,5],[80,11],[79,12],[79,11],[79,3],[79,13],[79,6],[79,15],[79,9],[79,7],[79,6],[79,11],[79,5],[79,11],[79,6],[79,15],[79,12],[79,11],[79,6],[79,13],[79,6],[79,11],[79,12],[79,7],[79,3],[79,15],[79,12],[79,11],[79,6],[79,15],[79,6],[79,15],[79,12],[80,11],[79,6],[79,13],[79,6],[79,11],[79,12],[79,7],[79,3],[79,15],[79,12],[79,7],[79,10],[79,15],[79,3],[79,15],[79,12],[79,7],[79,10],[79,13],[79,3],[79,13],[79,10],[79,15],[79,5],[79,11],[79,12],[79,7],[79,3],[79,13],[79,6],[79,15],[79,9],[79,7],[80,12],[79,7],[79,3],[79,11],[79,12],[79,15],[79,3],[79,11],[79,12],[79,7],[79,5],[79,11],[79,6],[79,15],[79,9],[79,7],[79,10],[79,7],[79,5],[79,11],[79,6],[79,11],[79,5],[79,15],[79,6],[79,11],[79,5],[79,15],[79,10],[79,15],[79,3],[79,13],[79,12],[80,15],[79,3],[79,15],[79,6],[79,13],[79,3],[79,15],[79,12],[79,13],[79,3],[79,15],[79,10],[79,7],[79,5],[79,11],[79,10],[79,13],[79,3],[79,14],[79,6],[79,13],[79,3],[79,15],[79,12],[79,13],[79,3],[79,15],[79,6],[79,15],[79,5],[79,11],[79,12],[80,7],[79,3],[79,13],[79,10],[79,15],[79,5],[79,11],[79,12],[79,7],[79,3],[79,14],[79,12],[79,15],[6012,2],[42,4],[43,1],[43,8],[43,2],[43,4],[43,1],[43,8],[42,2],[43,4],[43,1],[43,8],[43,2],[43,4],[43,1],[42,8],[43,2],[43,4],[43,1],[43,8],[43,2],[43,4],[42,1],[43,8],[43,2],[43,4],[43,1],[43,8],[43,2],[42,4],[43,1],[43,8],[43,2],[43,4],[43,1],[43,8],[42,6],[172,9],[86,4],[42,1],[43,2],[86,8],[86,8],[21,4],[22,2],[21,1],[21,12],[86,4],[43,2],[43,4],[43,2],[43,9],[85,4],[86,1],[29,8],[28,2],[29,4],[28,1],[29,2],[28,4],[43,8],[43,4],[43,2],[43,1],[43,8],[42,2],[43,8],[43,5],[86,8],[21,4],[22,2],[21,1],[22,12],[85,8],[86,6],[43,1],[43,12],[85,8],[43,4],[43,2],[43,1],[43,12],[43,2],[43,4],[85,3],[86,10],[86,13],[85,6],[86,2],[86,8],[86,1],[4,2],[4,4],[2,8],[161,2],[5,4],[3,8],[3,1],[160,2],[43,4],[43,2],[43,4],[43,9],[86,10],[85,1],[22,4],[21,2],[22,8],[21,1],[86,8],[43,4],[42,8],[43,4],[43,3],[172,3],[85,6],[86,5],[43,8],[43,2],[85,13],[86,14],[86,1],[14,2],[14,4],[15,8],[43,3],[85,12],[43,2],[43,4],[43,2],[43,9],[85,12],[86,1],[22,2],[21,4],[21,8],[22,1],[21,2],[22,4],[21,8],[22,1],[85,6],[86,8],[14,4],[15,2],[14,1],[43,12],[85,9],[86,12],[86,6],[86,11],[85,12],[86,6],[86,11],[85,5],[86,14],[86,14],[86,9],[42,2],[43,4],[43,2],[43,13],[86,9],[85,7],[86,6],[86,9],[86,9],[85,10],[43,4],[43,1],[43,2],[43,8],[21,4],[22,2],[21,1],[21,8],[22,4],[21,2],[22,1],[21,12],[172,11],[42,4],[43,2],[43,8],[43,1],[43,4],[43,8],[43,4],[42,1],[43,2],[43,4],[43,8],[43,1],[14,2],[14,4],[58,8],[14,4],[14,2],[57,3],[86,9],[86,12],[85,3],[86,4],[22,1],[21,2],[21,8],[22,4],[86,8],[85,7],[172,12],[85,12],[86,1],[43,8],[43,3],[43,4],[43,2],[42,8],[43,3],[86,13],[86,6],[85,7],[86,5],[86,8],[171,1],[22,2],[21,4],[22,8],[21,1],[86,2],[85,12],[86,3],[86,10],[43,4],[43,1],[42,8],[43,2],[86,6],[86,11],[85,12],[86,15],[86,4],[86,9],[85,4],[86,3],[43,8],[43,1],[43,2],[42,8],[22,4],[21,2],[22,1],[21,12],[86,3],[21,4],[22,8],[21,2],[22,1],[85,3],[43,4],[43,2],[43,4],[43,9],[85,10],[86,13],[86,3],[86,8],[14,4],[14,2],[57,1],[15,2],[14,4],[57,3],[29,8],[28,4],[29,1],[28,2],[29,4],[28,8],[43,1],[43,12],[43,2],[43,5],[43,8],[43,2],[85,9],[43,2],[43,4],[43,8],[43,7],[85,7],[86,12],[86,10],[86,6],[85,5],[86,3],[43,8],[43,1],[43,2],[42,4],[86,12],[86,1],[28,4],[29,2],[29,8],[28,1],[29,2],[28,12],[86,11],[86,11],[85,11],[86,12],[22,2],[21,1],[21,8],[22,4],[21,2],[22,1],[21,8],[22,4],[85,5],[86,10],[43,4],[43,2],[43,1],[42,12],[86,3],[86,8],[28,4],[29,2],[29,1],[28,8],[29,4],[28,2],[29,4],[28,8],[29,2],[57,4],[29,1],[28,2],[29,4],[28,8],[29,1],[29,2],[28,4],[29,2],[28,1],[29,8],[28,4],[29,2],[29,9],[42,4],[43,2],[43,4],[43,3],[86,12],[85,1],[11,2],[11,4],[11,8],[139,12],[43,2],[43,1],[85,10],[86,12],[86,9],[85,9],[86,1],[22,2],[21,4],[21,8],[22,3],[86,8],[21,4],[21,2],[22,8],[107,12],[86,6],[85,9],[43,6],[43,9],[43,2],[43,8],[21,4],[22,1],[21,2],[22,8],[85,4],[29,2],[28,1],[29,8],[29,2],[28,4],[29,1],[28,8],[29,2],[28,4],[29,1],[29,2],[28,12],[86,5],[86,6],[85,10],[86,9],[43,2],[43,4],[43,1],[42,12],[43,3],[43,12],[86,11],[86,14],[85,3],[86,12],[43,1],[43,10],[85,10],[86,5],[86,2],[86,1],[21,8],[21,2],[22,4],[21,1],[22,8],[21,2],[22,4],[21,1],[86,2],[85,12],[86,8],[14,4],[72,1],[14,2],[14,4],[15,8],[43,1],[14,2],[14,4],[14,8],[43,2],[43,4],[43,2],[43,4],[43,9],[85,10],[86,12],[86,6],[86,5],[85,10],[86,1],[43,2],[43,4],[43,8],[42,3],[86,10],[86,9],[86,10],[85,12],[43,2],[43,1],[43,12],[43,2],[21,1],[22,8],[21,4],[21,3],[86,2],[29,8],[28,4],[29,1],[28,2],[29,4],[29,9],[42,2],[43,9],[43,2],[43,12],[86,12],[85,14],[172,11],[171,6],[43,8],[43,1],[43,8],[43,5],[85,2],[86,3],[86,12],[86,8],[10,4],[11,2],[11,1],[53,12],[86,9],[86,12],[85,10],[86,5],[86,11],[86,14],[85,3],[86,3],[86,3],[43,4],[42,8],[43,4],[43,11],[86,12],[86,3],[71,3],[100,12],[86,12],[85,9],[72,9],[100,10],[43,4],[43,1],[42,4],[43,3],[86,8],[86,13],[85,2],[86,13],[86,2],[86,13],[171,10],[86,10],[85,1],[43,4],[43,2],[43,4],[43,1],[28,2],[29,4],[29,9],[28,2],[29,4],[28,1],[29,8],[28,2],[29,4],[29,1],[28,8],[29,4],[28,2],[29,1],[28,8],[29,2],[29,4],[28,1],[29,4],[28,2],[29,8],[28,1],[29,4],[29,2],[28,8],[29,1],[28,2],[29,4],[28,1],[29,8],[21,4],[22,2],[21,1],[22,8],[21,4],[22,2],[21,1],[21,8],[22,4],[21,2],[22,1],[21,8],[22,4],[21,2],[21,1],[22,8],[21,4],[22,2],[21,1],[22,8],[21,4],[21,2],[22,1],[21,12],[72,10],[100,9],[43,2],[42,8],[43,2],[43,12],[86,7],[86,10],[42,4],[43,9],[86,11],[171,9],[86,9],[86,12],[171,6],[172,3],[85,3],[86,5],[86,5],[86,6],[85,6],[86,10],[86,10],[85,12],[72,12],[100,9],[86,2],[42,4],[43,1],[43,8],[43,6],[86,12],[85,12],[86,9],[72,9],[100,5],[85,12],[86,11],[86,13],[85,6],[86,12],[86,9],[86,10],[85,9],[43,4],[43,2],[43,4],[43,11],[85,2],[86,12],[43,2],[43,4],[43,2],[43,9],[85,3],[86,12],[86,5],[85,12],[15,2],[14,1],[57,8],[14,4],[15,1],[57,6],[86,14],[85,9],[86,12],[86,3],[85,3],[86,3],[86,3],[86,3],[85,3],[86,3],[86,3],[85,2],[86,2],[86,2],[86,2],[85,2],[86,2],[86,2],[85,2],[86,2],[86,2],[43,1],[43,2],[85,2],[86,2],[86,2],[85,2],[86,2],[86,2],[86,2],[85,2],[86,2],[86,2],[85,2],[86,4],[257,4],[257,4],[172,8],[257,8],[257,8],[172,2],[257,2],[257,2],[171,8],[257,8],[258,8],[171,4],[257,4],[257,4],[172,2],[257,2],[257,2],[171,1],[258,1],[257,1],[171,2],[257,2],[172,4],[85,2],[172,1],[257,1],[257,1],[172,8],[257,8],[85,4],[86,4],[86,4],[86,4],[85,4],[86,4],[86,4],[85,4],[43,8],[43,4],[86,4],[86,4],[85,4],[86,4],[86,4],[85,4],[86,4],[86,4],[86,4],[85,4],[86,4],[86,4],[85,4],[86,4],[86,4],[86,4],[42,2],[43,4],[43,2],[43,4],[43,2],[43,4],[43,2],[42,9],[86,3],[86,6],[86,10],[85,12],[86,5],[86,6],[43,8],[42,1],[43,8],[43,3],[86,12],[86,14],[85,6],[86,1],[14,2],[15,4],[14,8],[43,1],[85,8],[15,4],[14,2],[14,1],[43,8],[86,9],[86,12],[85,6],[86,13],[86,12],[43,2],[42,1],[43,4],[43,10],[86,10],[86,12],[42,1],[43,2],[43,1],[43,6],[86,11],[85,12],[86,3],[86,14],[86,13],[85,5],[43,2],[43,1],[43,2],[43,12],[85,5],[86,8],[43,4],[43,3],[86,13],[85,10],[86,13],[86,3],[85,4],[43,2],[43,1],[43,2],[43,12],[43,2],[43,8],[14,4],[14,2],[57,8],[29,1],[14,2],[14,4],[29,8],[86,9],[85,6],[86,11],[86,6],[86,11],[85,12],[86,3],[86,10],[85,1],[43,2],[43,4],[43,8],[43,2],[43,1],[43,2],[42,1],[43,12],[86,12],[86,12],[85,12],[86,10],[86,6],[86,5],[85,3],[86,14],[86,7],[85,8],[86,1],[22,2],[21,4],[21,8],[22,1],[86,3],[85,6],[86,12],[86,10],[85,3],[86,13],[86,6],[86,3],[42,4],[43,2],[43,4],[43,9],[86,14],[85,1],[86,14],[86,1],[86,3],[85,8],[86,1],[21,4],[22,2],[21,8],[22,1],[43,4],[42,8],[43,2],[43,5],[86,12],[86,3],[85,3],[86,12],[86,6],[85,10],[86,3],[86,3],[43,4],[43,10],[42,4],[43,9],[29,2],[28,4],[29,1],[29,8],[28,2],[29,12],[85,3],[86,6],[43,8],[43,2],[43,1],[43,14],[85,3],[86,8],[14,4],[15,2],[71,1],[14,2],[15,4],[42,9],[86,6],[86,12],[43,1],[43,2],[42,4],[43,8],[43,2],[43,4],[43,1],[43,10],[43,4],[42,2],[43,4],[43,9],[107,1],[22,4],[21,2],[22,9],[85,9],[86,12],[43,1],[43,4],[43,1],[42,10],[86,12],[86,7],[86,3],[85,12],[86,6],[86,10],[85,9],[86,10],[86,3],[43,4],[43,10],[85,12],[86,3],[19,4],[18,8],[17,1],[17,2],[15,4],[18,8],[18,1],[15,2],[18,4],[16,8],[86,13],[86,6],[86,6],[85,12],[43,2],[43,4],[43,8],[43,7],[85,3],[86,8],[43,3],[86,3],[43,12],[85,10],[86,13],[86,3],[85,9],[29,2],[29,4],[28,1],[29,8],[28,2],[29,4],[28,1],[29,8],[29,4],[28,2],[29,1],[28,8],[29,2],[28,1],[29,8],[29,2],[28,4],[29,1],[21,8],[22,2],[21,4],[21,9],[86,12],[86,3],[86,3],[42,4],[43,10],[86,6],[43,8],[43,1],[43,4],[42,10],[86,12],[86,12],[128,5],[43,10],[86,5],[86,6],[85,12],[86,12],[86,6],[86,5],[42,2],[43,8],[43,4],[43,2],[43,1],[43,2],[43,4],[42,10],[86,10],[86,13],[86,10],[85,10],[86,12],[86,5],[85,10],[86,10],[86,6],[86,11],[42,4],[43,9],[43,2],[43,1],[86,12],[85,5],[43,8],[43,2],[43,1],[43,10],[43,4],[43,9],[42,2],[43,12],[86,10],[86,1],[21,2],[22,4],[21,8],[21,1],[22,2],[21,4],[22,8],[21,1],[29,4],[28,2],[29,8],[28,1],[29,4],[29,8],[42,3],[43,4],[43,3],[43,12],[86,5],[85,12],[86,3],[86,9],[43,6],[43,9],[42,2],[43,12],[86,10],[86,9],[85,6],[86,3],[86,12],[86,1],[28,2],[29,4],[28,8],[29,1],[28,4],[29,2],[29,8],[28,1],[29,4],[28,8],[29,2],[28,5],[86,12],[86,8],[28,4],[29,2],[29,8],[21,4],[21,1],[22,2],[21,12],[86,12],[86,9],[43,2],[42,4],[43,8],[43,3],[86,10],[86,12],[85,1],[43,8],[43,3],[43,8],[43,2],[85,12],[86,6],[86,1],[21,4],[22,2],[21,8],[22,1],[85,8],[22,2],[21,4],[22,1],[21,8],[43,4],[43,3],[85,4],[43,8],[43,3],[86,4],[86,13],[85,13],[86,2],[86,1],[85,6],[43,8],[43,3],[86,12],[86,6],[85,11],[86,14],[86,5],[43,2],[42,8],[43,2],[43,12],[86,6],[86,9],[85,6],[86,8],[29,2],[28,4],[29,1],[21,2],[22,4],[21,8],[21,1],[86,6],[86,8],[43,3],[43,4],[85,14],[86,6],[86,9],[43,2],[42,4],[43,2],[43,4],[86,1],[43,2],[43,12],[85,1],[43,2],[43,12],[86,10],[85,9],[43,4],[43,8],[43,2],[43,12],[43,1],[43,4],[42,1],[43,10],[86,12],[86,5],[43,2],[42,4],[43,8],[43,7],[86,13],[86,8],[14,4],[14,2],[57,8],[86,7],[86,7],[85,9],[86,6],[86,10],[86,5],[85,14],[86,3],[86,12],[85,6],[86,12],[86,5],[86,9],[42,4],[43,2],[43,1],[43,8],[43,4],[43,2],[43,1],[42,2],[43,4],[43,8],[43,1],[43,8],[21,2],[22,4],[21,1],[22,8],[21,2],[21,4],[22,1],[21,10],[86,14],[86,9],[43,2],[42,4],[43,1],[43,10],[86,5],[86,14],[85,10],[86,10],[86,10],[85,6],[86,5],[86,13],[86,13],[85,2],[86,13],[43,2],[43,8],[14,4],[14,2],[15,1],[42,4],[15,8],[28,1],[15,2],[28,12],[86,1],[43,2],[43,5],[85,12],[86,3],[43,4],[43,8],[43,1],[42,6],[86,12],[86,9],[86,14],[85,12],[86,3],[86,12],[85,6],[86,9],[43,2],[43,4],[43,2],[43,9],[85,2],[43,4],[43,9],[86,9],[85,14],[86,6],[86,11],[86,6],[85,12],[86,6],[86,5],[85,10],[86,5],[86,13],[86,1],[28,2],[29,4],[28,1],[29,8],[28,2],[29,4],[21,8],[22,1],[21,2],[22,4],[21,8],[22,1],[21,2],[21,12],[86,6],[86,3],[86,10],[85,9],[29,4],[28,2],[29,8],[29,1],[28,2],[29,12],[85,3],[86,13],[86,6],[86,12],[85,7],[86,3],[86,12],[85,6],[86,5],[86,10],[86,6],[85,5],[86,3],[86,9],[43,4],[42,2],[43,4],[43,3],[86,14],[86,6],[85,9],[86,12],[86,6],[85,1],[29,2],[29,4],[28,1],[29,8],[28,4],[29,3],[86,12],[85,6],[86,10],[86,9],[85,12],[86,7],[86,6],[86,10],[85,12],[86,9],[86,6],[85,9],[43,2],[43,4],[43,8],[43,3],[86,13],[85,6],[86,12],[86,1],[21,4],[22,2],[21,8],[21,4],[86,3],[43,4],[43,3],[86,12],[85,6],[86,5],[43,2],[43,4],[43,8],[42,7],[86,12],[86,7],[86,3],[85,12],[172,9],[14,4],[71,3],[15,4],[71,9],[172,14],[85,5],[86,9],[86,3],[85,14],[86,13],[86,9],[43,2],[43,4],[42,8],[43,5],[86,6],[86,3],[43,4],[42,8],[43,4],[43,10],[86,12],[86,6],[42,8],[43,3],[43,4],[43,10],[43,1],[43,12],[43,2],[42,9],[86,12],[86,9],[86,14],[85,5],[86,3],[86,12],[85,6],[86,8],[22,2],[21,4],[21,1],[22,8],[21,2],[22,4],[21,1],[22,8],[85,6],[72,1],[14,12],[86,6],[85,12],[19,2],[18,1],[17,8],[18,4],[14,2],[19,1],[18,8],[14,4],[18,2],[17,1],[43,4],[43,9],[42,4],[43,3],[86,10],[86,12],[85,3],[86,11],[86,6],[86,9],[42,2],[43,4],[43,1],[43,10],[86,12],[43,1],[42,10],[86,12],[43,2],[43,5],[86,12],[85,11],[86,6],[86,12],[85,5],[86,6],[86,11],[86,12],[85,10],[43,4],[43,9],[86,8],[43,4],[42,1],[22,2],[21,4],[22,8],[21,1],[22,2],[21,8],[21,4],[22,3],[86,13],[85,6],[86,10],[86,9],[43,2],[42,12],[43,2],[43,5],[86,12],[86,8],[42,3],[43,4],[43,3],[43,8],[86,5],[85,10],[86,12],[86,1],[28,4],[29,2],[29,8],[28,1],[29,4],[28,8],[29,2],[28,4],[29,1],[29,2],[28,4],[29,8],[28,1],[29,4],[28,2],[29,8],[29,4],[28,1],[22,8],[21,2],[21,4],[22,9],[86,10],[85,5],[86,12],[86,6],[43,8],[42,3],[86,5],[43,2],[43,9],[86,12],[85,12],[72,2],[14,5],[86,3],[85,12],[86,6],[86,3],[86,12],[85,12],[86,3],[43,4],[43,10],[43,1],[42,12],[43,2],[43,4],[43,2],[43,9],[86,6],[85,14],[86,10],[86,5],[85,12],[86,3],[86,5],[86,12],[85,6],[43,8],[43,5],[43,2],[43,12],[43,2],[42,5],[86,12],[86,1],[43,1],[43,12],[85,3],[43,4],[43,8],[43,4],[43,9],[85,6],[86,8],[22,4],[21,2],[21,1],[22,8],[21,4],[22,2],[21,1],[22,8],[28,2],[29,4],[28,1],[29,2],[28,4],[29,9],[43,6],[43,8],[43,6],[42,9],[86,14],[86,6],[86,3],[85,6],[43,1],[43,12],[43,2],[43,5],[85,12],[86,9],[86,6],[86,5],[85,12],[86,1],[29,2],[28,4],[29,2],[28,1],[29,4],[28,2],[29,8],[29,2],[28,4],[29,1],[28,2],[29,12],[86,12],[85,8],[22,4],[21,2],[22,1],[21,8],[21,4],[22,1],[21,2],[22,12],[85,12],[86,9],[43,6],[43,9],[43,6],[43,9],[85,10],[86,5],[86,2],[43,12],[42,3],[43,4],[43,10],[86,12],[86,3],[85,4],[22,8],[21,2],[22,1],[21,4],[86,1],[21,2],[22,4],[21,8],[21,3],[86,9],[43,4],[43,2],[86,9],[42,2],[43,12],[86,7],[86,7],[85,10],[86,12],[86,6],[86,9],[85,3],[86,12],[86,1],[28,2],[29,8],[28,4],[29,1],[29,2],[28,4],[29,2],[28,1],[29,8],[28,2],[29,4],[29,1],[28,8],[29,4],[28,2],[57,4],[29,8],[29,1],[28,4],[29,2],[28,8],[29,4],[28,3],[86,14],[86,3],[86,10],[85,9],[43,6],[43,9],[43,6],[43,9],[85,10],[86,9],[43,4],[43,2],[43,8],[43,1],[42,4],[43,2],[43,8],[43,1],[43,4],[43,2],[43,8],[42,1],[43,4],[43,2],[43,8],[43,1],[28,4],[29,2],[29,8],[28,4],[29,1],[28,2],[29,8],[28,4],[29,1],[29,4],[28,2],[29,8],[28,1],[29,2],[28,8],[29,4],[29,1],[28,2],[29,8],[28,4],[29,2],[28,8],[29,4],[29,3],[6343,13],[193,2],[194,5],[193,2],[194,13],[193,2],[194,9],[193,2],[194,13],[193,2],[194,5],[194,2],[193,13],[194,2],[193,9],[194,2],[193,13],[194,2],[193,5],[194,10],[193,7],[194,10],[194,5],[193,10],[194,13],[193,6],[194,9],[193,2],[194,15],[193,12],[97,12],[97,15],[194,3],[48,12],[48,3],[49,12],[48,3],[387,12],[387,3],[387,12],[387,3],[388,12],[387,3],[387,12],[193,3],[194,3],[387,12],[387,3],[387,12],[387,15],[387,15],[291,15],[96,15],[194,15],[581,3],[32,4],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,2],[32,8],[32,4],[32,1],[33,2],[32,8],[32,4],[33,1],[32,2],[32,8],[32,4],[33,1],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,8],[32,2],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,4],[32,2],[32,1],[32,4],[33,8],[32,1],[32,2],[32,8],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,2],[33,1],[32,4],[32,2],[32,1],[33,8],[32,2],[32,1],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,1],[32,2],[32,4],[33,8],[32,1],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[32,8],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[33,4],[32,1],[32,2],[32,4],[33,8],[32,1],[32,2],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,4],[33,2],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,4],[32,2],[32,1],[33,12],[48,3],[48,12],[49,3],[48,12],[32,2],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,4],[33,1],[32,2],[32,8],[32,4],[33,1],[32,2],[32,8],[32,4],[33,1],[32,2],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,4],[33,8],[32,2],[32,1],[32,4],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,1],[32,4],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,2],[32,4],[33,8],[32,2],[32,1],[32,8],[33,4],[32,1],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,2],[32,8],[33,1],[32,4],[32,8],[32,2],[33,4],[32,8],[32,1],[32,4],[33,8],[32,1],[32,2],[32,8],[33,1],[32,2],[32,4],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,2],[32,1],[32,4],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,4],[32,8],[33,1],[32,4],[32,2],[33,8],[32,1],[32,2],[32,4],[33,8],[32,1],[32,2],[32,8],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,1],[33,10],[32,4],[32,1],[32,2],[33,4],[32,8],[32,3],[49,12],[48,3],[48,12],[49,3],[32,8],[32,4],[32,1],[33,2],[32,4],[32,1],[33,2],[32,8],[32,4],[32,1],[33,2],[32,8],[32,1],[32,4],[33,2],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,1],[32,2],[32,8],[33,4],[32,2],[32,1],[32,4],[33,8],[32,2],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,1],[32,8],[33,4],[32,2],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,2],[32,4],[32,1],[32,2],[33,8],[32,4],[32,1],[32,2],[33,8],[32,4],[32,1],[33,2],[32,8],[32,4],[32,1],[33,2],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,4],[32,2],[32,1],[32,4],[33,8],[32,2],[32,4],[32,1],[33,2],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,8],[33,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,2],[32,8],[32,4],[33,1],[32,2],[32,8],[32,1],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,4],[32,2],[32,8],[32,4],[33,1],[32,2],[32,4],[32,8],[33,1],[32,2],[32,8],[32,4],[33,1],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,2],[32,4],[33,8],[32,1],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,1],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,4],[32,1],[32,2],[32,4],[33,8],[32,1],[32,2],[32,8],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,1],[32,8],[33,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,4],[33,1],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,1],[32,4],[33,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,4],[32,2],[33,8],[32,4],[32,1],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[32,4],[33,1],[32,8],[32,4],[32,2],[33,8],[32,4],[32,1],[33,8],[32,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,8],[32,4],[32,1],[33,8],[32,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,8],[32,4],[32,1],[33,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,1],[33,2],[32,8],[32,1],[32,4],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[194,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,1],[33,2],[32,8],[32,1],[32,4],[33,8],[32,2],[32,4],[33,8],[32,1],[32,2],[32,4],[33,8],[193,2],[32,4],[33,8],[32,1],[32,2],[32,4],[33,1],[32,2],[32,8],[32,1],[33,4],[32,8],[32,2],[32,4],[33,8],[32,1],[32,2],[32,4],[33,8],[193,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,2],[32,8],[33,1],[32,4],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,8],[32,1],[32,2],[33,4],[32,1],[32,2],[32,8],[33,1],[32,4],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[33,2],[32,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[33,4],[32,8],[32,2],[32,1],[33,4],[32,8],[32,1],[32,2],[33,8],[32,4],[32,2],[32,1],[33,4],[32,8],[32,2],[32,4],[33,1],[32,2],[32,8],[32,4],[33,2],[32,1],[32,4],[32,2],[33,8],[32,4],[32,1],[32,2],[33,4],[32,8],[32,1],[33,2],[32,4],[32,1],[32,8],[33,2],[32,1],[32,4],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,8],[33,4],[32,1],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,2],[32,8],[33,1],[32,4],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,8],[193,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,2],[33,8],[32,1],[32,4],[32,8],[33,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,8],[194,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,1],[32,2],[33,8],[32,1],[32,4],[32,8],[33,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[194,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,1],[33,2],[32,8],[32,1],[32,4],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,4],[32,1],[33,2],[32,4],[226,1],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,4],[32,2],[33,8],[32,4],[32,1],[32,2],[33,4],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[33,4],[32,2],[32,8],[32,4],[33,2],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,4],[33,2],[32,9],[194,6],[193,1],[194,6],[193,8],[194,6],[193,1],[194,8],[32,2],[32,4],[33,1],[32,2],[32,4],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,8],[32,4],[33,1],[32,2],[32,8],[32,1],[33,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,2],[33,4],[32,1],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,9],[193,7],[387,14],[97,1],[97,1],[97,1],[96,14],[194,12],[97,12],[97,15],[193,3],[49,12],[48,3],[48,12],[49,3],[32,4],[32,8],[32,2],[33,1],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[33,1],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,1],[32,4],[33,8],[32,1],[32,2],[32,8],[33,4],[32,1],[32,2],[32,4],[33,1],[32,8],[32,2],[33,4],[32,1],[32,2],[32,4],[33,8],[32,1],[32,2],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,2],[32,1],[33,4],[32,8],[32,2],[32,1],[33,4],[32,8],[32,2],[32,1],[33,4],[32,8],[32,2],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,2],[32,8],[33,4],[32,1],[32,8],[32,2],[33,1],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,1],[32,4],[32,8],[32,2],[33,1],[32,4],[32,2],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[32,8],[33,2],[32,1],[32,8],[32,4],[33,2],[32,1],[32,4],[32,8],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,8],[32,1],[33,2],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[33,8],[32,2],[32,1],[32,8],[33,4],[32,2],[32,1],[32,4],[33,8],[32,1],[32,2],[32,4],[33,8],[32,1],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,4],[33,1],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,8],[33,2],[32,1],[32,8],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[32,2],[33,4],[32,1],[32,2],[32,8],[33,4],[32,2],[32,1],[32,8],[33,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,8],[32,1],[33,4],[32,8],[32,2],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,4],[33,8],[32,1],[32,4],[32,2],[33,1],[32,8],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,2],[32,4],[33,8],[32,1],[32,4],[32,8],[33,2],[32,4],[32,8],[32,1],[33,4],[32,8],[32,2],[32,4],[33,8],[32,1],[32,4],[33,8],[32,2],[32,4],[32,8],[33,1],[32,4],[32,8],[32,2],[33,4],[32,8],[32,1],[32,4],[33,8],[32,2],[32,4],[32,8],[33,1],[32,4],[32,8],[32,2],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,2],[32,1],[33,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[194,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,1],[32,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[33,4],[193,1],[32,8],[33,4],[32,2],[32,1],[32,8],[33,2],[32,1],[32,4],[32,2],[33,8],[32,4],[32,1],[32,8],[33,4],[32,2],[32,1],[32,8],[33,4],[193,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,1],[32,4],[33,2],[32,8],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,4],[32,2],[32,1],[32,8],[33,2],[32,1],[32,4],[33,2],[32,8],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,8],[33,1],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,4],[32,1],[32,2],[33,8],[32,4],[32,2],[32,1],[33,4],[32,8],[32,1],[32,2],[33,8],[32,4],[32,1],[32,8],[33,2],[32,1],[32,4],[32,8],[33,1],[32,2],[32,8],[32,1],[33,4],[32,8],[32,2],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[33,1],[32,2],[32,8],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,2],[33,4],[32,1],[32,8],[32,2],[33,4],[32,8],[32,1],[32,4],[33,8],[32,2],[32,1],[32,8],[33,4],[32,2],[32,1],[33,8],[32,2],[32,1],[32,4],[33,2],[32,8],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[193,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,2],[32,1],[32,4],[33,2],[32,8],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,4],[194,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,2],[32,1],[33,4],[32,2],[32,8],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,8],[32,4],[194,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,2],[33,1],[32,4],[32,2],[32,8],[33,4],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[33,1],[32,8],[32,2],[32,1],[33,8],[226,2],[32,1],[32,8],[32,4],[33,2],[32,1],[32,8],[32,4],[33,1],[32,2],[32,8],[32,1],[33,4],[32,8],[32,2],[32,1],[33,8],[32,4],[32,2],[32,8],[33,1],[32,4],[32,2],[32,8],[33,1],[32,4],[32,8],[33,1],[32,4],[32,2],[32,1],[33,8],[32,2],[32,4],[32,8],[33,1],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,1],[33,8],[32,4],[32,2],[32,8],[33,1],[32,6],[193,9],[194,2],[194,9],[193,4],[194,9],[193,2],[194,4],[32,1],[32,8],[33,2],[32,1],[32,8],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,1],[32,8],[32,4],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[32,2],[33,8],[32,1],[32,4],[33,8],[32,2],[32,4],[32,1],[33,8],[32,2],[32,1],[32,8],[33,2],[32,4],[32,8],[32,1],[33,2],[32,4],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,2],[32,4],[32,8],[32,1],[33,6],[193,9],[355,2],[32,9],[194,6],[97,2],[96,9],[194,1],[24,2],[24,4],[25,8],[24,1],[24,2],[24,4],[24,8],[218,1],[32,2],[33,4],[32,8],[32,2],[32,1],[33,8],[32,2],[32,4],[32,1],[33,8],[32,4],[32,2],[32,8],[33,1],[32,2],[32,4],[32,8],[33,2],[32,1],[32,8],[33,2],[32,4],[32,1],[32,8],[33,4],[32,2],[32,1],[32,4],[33,2],[32,8],[32,1],[32,4],[33,2],[32,8],[32,4],[32,1],[33,8],[32,2],[32,4],[32,1],[33,2],[32,4],[32,8],[32,2],[33,1],[32,4],[32,2],[32,9],[194,7],[194,1],[193,14],[194,8],[193,7],[97,8],[97,8],[193,2],[33,1],[32,8],[32,2],[32,4],[33,1],[32,8],[32,4],[32,2],[33,1],[32,4],[32,8],[32,1],[33,4],[32,2],[32,8],[32,1],[33,2],[32,4],[32,1],[32,8],[33,4],[32,2],[32,1],[33,4],[32,8],[32,1],[32,4],[33,2],[32,8],[32,1],[32,2],[33,4],[32,8],[32,2],[32,4],[33,1],[32,8],[32,2],[32,4],[33,1],[32,2],[32,8],[32,1],[33,4],[32,2],[32,8],[32,4],[33,2],[32,1],[32,4],[32,8],[33,2],[32,4],[32,9],[194,6],[387,13],[193,12],[97,12],[97,15],[387,15],[194,3],[48,12],[48,3],[49,12],[48,3],[4345,8],[93,4],[93,2],[93,1],[93,2],[93,4],[93,1],[93,2],[93,4],[93,8],[93,4],[93,2],[93,8],[46,4],[47,2],[46,1],[47,2],[46,4],[47,8],[46,1],[47,2],[46,4],[47,8],[46,4],[47,2],[46,1],[47,8],[46,4],[47,2],[46,1],[47,2],[47,4],[46,8],[47,1],[46,4],[47,2],[46,8],[35,4],[35,2],[35,1],[35,8],[34,4],[35,1],[35,2],[35,8],[35,1],[35,4],[35,8],[35,2],[35,4],[34,1],[35,2],[35,8],[35,4],[35,1],[35,2],[35,8],[35,4],[35,1],[34,8],[35,2],[35,4],[35,1],[35,2],[35,4],[35,8],[35,1],[34,2],[35,13],[279,1],[279,2],[280,8],[279,4],[279,1],[279,2],[558,7],[279,2],[279,8],[279,1],[279,4],[279,8],[140,4],[23,8],[23,2],[24,5],[23,8],[23,2],[23,5],[558,13],[280,2],[279,4],[279,8],[279,7],[279,8],[186,4],[93,2],[279,1],[279,14],[279,1],[279,14],[279,8],[279,7],[47,8],[46,1],[47,2],[46,4],[47,8],[46,7],[47,8],[46,2],[47,4],[46,1],[47,2],[46,13],[47,2],[46,12],[47,1],[46,10],[47,4],[47,11],[46,4],[47,1],[46,2],[47,12],[46,1],[47,14],[186,5],[93,14],[186,9],[93,7],[186,5],[93,14],[186,10],[93,7],[186,3],[93,13],[186,12],[93,11],[186,6],[93,13],[186,11],[93,7],[186,5],[93,14],[186,9],[93,7],[186,6],[93,13],[186,5],[93,11],[186,3],[93,14],[187,10],[93,7],[186,6],[93,13],[186,14],[93,13],[46,2],[47,4],[46,8],[47,2],[46,4],[47,3],[46,8],[47,4],[46,2],[47,1],[46,4],[47,9],[46,2],[47,4],[46,8],[47,2],[46,4],[47,9],[46,4],[47,3],[46,4],[47,9],[46,2],[47,12],[46,1],[47,2],[47,4],[46,2],[47,1],[46,12],[47,2],[46,4],[47,8],[46,1],[47,4],[46,3],[47,4],[46,8],[47,1],[46,2],[47,4],[46,10],[47,1],[46,4],[47,2],[46,9],[47,2],[46,12],[47,1],[46,2],[47,4],[46,8],[47,2],[46,9],[47,4],[46,2],[47,1],[46,4],[47,2],[46,12],[47,1],[46,2],[47,4],[46,8],[47,2],[46,9],[47,4],[46,2],[47,8],[47,1],[46,4],[47,3],[46,8],[47,4],[46,2],[47,1],[46,8],[47,6],[46,8],[47,1],[46,2],[47,12],[46,2],[47,9],[46,4],[47,2],[46,1],[47,12],[46,2],[47,5],[46,8],[47,3],[46,4],[47,9],[46,2],[47,13],[46,2],[47,8],[46,4],[47,2],[46,1],[47,12],[46,2],[47,1],[46,2],[47,12],[46,1],[47,10],[46,1],[47,4],[46,2],[47,8],[47,2],[46,9],[47,4],[46,2],[47,1],[46,4],[47,2],[46,12],[47,1],[46,8],[47,2],[46,4],[47,1],[46,12],[47,2],[46,8],[47,1],[46,4],[47,2],[46,9],[47,4],[46,2],[47,8],[46,1],[47,4],[46,9],[47,2],[46,4],[47,8],[46,1],[47,4],[46,10],[47,1],[46,4],[47,2],[46,8],[47,2],[46,9],[47,4],[46,2],[47,1],[46,12],[47,2],[47,12],[46,1],[47,2],[46,4],[47,8],[46,2],[47,9],[46,4],[47,2],[46,1],[47,4],[46,8],[47,3],[46,4],[47,8],[46,2],[47,4],[46,1],[47,12],[46,2],[47,1],[46,8],[24,4],[23,2],[23,9],[23,4],[24,2],[23,9],[46,4],[47,2],[46,8],[47,1],[46,4],[47,3],[46,4],[47,8],[46,2],[47,5],[46,2],[47,12],[46,1],[47,2],[46,4],[47,8],[46,2],[47,5],[47,8],[46,2],[47,4],[46,3],[47,4],[46,9],[47,2],[46,4],[47,2],[46,1],[47,4],[46,10],[47,4],[46,9],[47,2],[46,5],[47,8],[46,3],[47,4],[46,8],[47,2],[46,4],[47,1],[46,10],[47,4],[46,1],[47,8],[46,4],[47,2],[46,9],[47,2],[46,4],[47,8],[46,1],[47,4],[46,3],[47,8],[46,4],[47,2],[46,1],[47,4],[46,11],[47,4],[47,2],[46,8],[47,3],[46,8],[47,7],[46,8],[47,1],[46,2],[47,12],[46,2],[47,13],[46,2],[47,9],[46,4],[47,10],[46,1],[47,14],[46,1],[47,4],[46,2],[47,9],[46,4],[47,11],[35,4],[35,2],[34,8],[35,5],[47,2],[46,8],[47,7],[35,8],[35,1],[34,4],[35,10],[47,1],[46,4],[47,11],[35,4],[35,1],[35,2],[34,12],[47,1],[46,8],[47,7],[35,8],[35,2],[35,4],[35,9],[46,2],[47,4],[46,11],[279,7],[279,11],[186,4],[93,13],[279,11],[279,7],[279,13],[187,2],[93,10],[186,3],[93,7],[279,11],[279,13],[186,8],[93,11],[279,7],[279,14],[139,8],[24,2],[23,4],[23,9],[24,2],[23,4],[23,9],[186,1],[93,9],[186,6],[93,11],[279,7],[279,11],[186,4],[93,13],[93,1],[93,1],[93,7],[280,14],[186,4],[93,11],[186,4],[93,7],[186,3],[93,13],[279,7],[279,13],[186,2],[93,14],[279,13],[47,2],[46,4],[47,8],[46,2],[47,4],[46,9],[47,2],[46,4],[47,1],[46,6],[47,8],[46,5],[47,2],[46,8],[47,4],[46,3],[47,4],[46,9],[47,4],[46,10],[47,1],[46,12],[47,1],[46,14],[47,1],[46,4],[47,2],[46,8],[47,2],[46,5],[47,8],[46,2],[47,4],[46,3],[47,8],[46,5],[47,2],[46,4],[47,8],[46,2],[47,1],[46,12],[47,1],[47,2],[46,4],[47,8],[46,2],[47,9],[46,4],[47,2],[46,1],[47,8],[46,2],[47,5],[46,2],[47,8],[46,4],[47,1],[46,2],[47,12],[46,2],[47,1],[46,8],[47,4],[46,2],[47,12],[46,1],[47,2],[46,4],[47,9],[46,4],[47,3],[46,8],[47,4],[46,1],[47,2],[46,4],[47,9],[46,2],[47,4],[46,1],[47,6],[46,8],[47,5],[46,8],[47,2],[47,1],[46,4],[47,1],[46,12],[47,2],[46,8],[47,1],[46,2],[47,4],[46,9],[47,2],[46,4],[47,2],[46,8],[47,1],[46,6],[47,8],[46,1],[47,8],[23,4],[23,2],[23,9],[24,4],[23,2],[23,9],[47,4],[46,2],[47,8],[46,1],[47,4],[46,3],[47,4],[46,8],[47,2],[46,5],[47,8],[46,3],[47,4],[46,1],[47,8],[46,4],[47,2],[46,9],[47,2],[46,4],[47,1],[47,8],[46,2],[47,12],[46,1],[47,2],[46,4],[47,2],[46,8],[47,5],[46,2],[47,5],[46,8],[47,3],[46,4],[47,9],[46,4],[47,2],[46,1],[47,4],[46,8],[47,3],[46,4],[47,1],[46,2],[47,4],[46,8],[47,3],[46,4],[47,8],[46,2],[47,4],[46,2],[47,9],[46,4],[47,8],[46,1],[47,2],[46,4],[47,11],[46,4],[47,1],[46,2],[47,12],[47,2],[46,13],[47,2],[46,8],[47,1],[46,6],[47,8],[46,7],[47,8],[46,5],[47,2],[46,9],[47,4],[46,11],[47,4],[46,2],[47,1],[46,12],[47,2],[46,13],[35,2],[35,8],[35,1],[35,6],[46,8],[47,1],[46,14],[35,1],[35,4],[35,2],[35,9],[46,4],[47,2],[46,13],[35,2],[35,8],[35,4],[35,3],[46,8],[47,1],[46,14],[35,1],[35,4],[35,2],[35,9],[46,4],[47,2],[47,13],[2511,8],[186,4],[93,1],[186,2],[93,8],[186,4],[93,1],[186,2],[93,8],[186,4],[93,1],[187,2],[93,8],[186,4],[93,1],[186,2],[93,8],[186,4],[93,1],[186,2],[93,8],[186,4],[93,1],[186,2],[93,8],[186,4],[93,1],[186,2],[93,8],[279,1],[47,2],[46,4],[47,8],[46,4],[47,2],[46,9],[47,2],[46,4],[47,8],[46,4],[47,2],[46,1],[47,2],[46,4],[47,8],[46,4],[47,2],[46,9],[47,2],[46,4],[47,8],[46,4],[47,2],[46,1],[47,2],[46,4],[47,8],[47,4],[46,2],[47,9],[46,2],[47,4],[46,8],[47,4],[46,2],[47,1],[46,2],[47,4],[46,8],[47,4],[46,2],[47,9],[46,2],[47,4],[46,8],[47,4],[46,2],[47,1],[46,4],[47,2],[46,8],[47,2],[46,4],[47,9],[46,4],[47,2],[46,8],[47,2],[46,4],[47,1],[46,4],[47,2],[46,8],[47,2],[46,4],[47,9],[46,4],[47,2],[46,8],[47,2],[47,4],[46,1],[47,2],[46,4],[47,1],[46,4],[47,2],[46,9],[47,2],[46,4],[47,1],[46,4],[47,2],[46,8],[47,2],[46,4],[47,1],[46,4],[47,2],[46,9],[47,2],[46,4],[47,8],[46,1],[47,2],[46,12],[47,1],[46,2],[47,1],[46,8],[47,4],[46,3],[47,4],[46,8],[47,2],[46,4],[47,1],[46,10],[47,4],[46,2],[47,1],[46,12],[47,2],[47,9],[46,2],[47,4],[46,1],[47,8],[46,2],[47,12],[46,1],[47,2],[46,4],[47,8],[46,1],[47,12],[46,2],[47,1],[46,8],[47,4],[46,8],[47,3],[46,4],[47,8],[46,2],[47,9],[46,4],[47,3],[46,8],[47,1],[46,2],[47,12],[46,2],[47,5],[46,8],[47,2],[46,4],[47,1],[46,4],[47,10],[46,1],[47,4],[46,2],[47,8],[46,4],[47,3],[47,4],[46,8],[47,1],[46,6],[47,1],[46,10],[47,4],[46,1],[47,8],[46,2],[47,4],[46,3],[47,4],[46,8],[47,2],[46,4],[47,1],[46,10],[47,4],[46,2],[47,1],[46,8],[47,4],[46,3],[47,8],[46,2],[47,4],[46,9],[47,2],[46,12],[47,1],[46,2],[47,4],[46,9],[47,2],[46,9],[47,4],[46,2],[47,1],[46,8],[47,2],[46,12],[47,1],[47,2],[46,4],[47,8],[46,2],[47,9],[46,2],[47,4],[46,8],[47,3],[46,8],[47,5],[46,2],[47,8],[46,4],[47,1],[46,2],[47,12],[46,1],[47,2],[46,4],[47,8],[46,2],[47,5],[46,2],[47,8],[46,4],[47,1],[46,2],[47,12],[46,1],[47,2],[46,8],[47,5],[46,2],[47,9],[46,4],[47,2],[46,4],[47,9],[46,2],[47,12],[46,2],[47,1],[47,4],[46,2],[47,8],[46,3],[47,4],[46,8],[47,1],[46,4],[47,1],[46,10],[47,4],[46,8],[47,1],[46,6],[47,1],[46,12],[47,2],[46,1],[47,4],[46,2],[47,8],[46,3],[47,4],[46,8],[47,1],[46,4],[47,2],[46,12],[47,1],[46,2],[47,4],[46,8],[47,1],[46,10],[47,4],[46,1],[47,8],[46,3],[47,4],[46,9],[47,2],[46,4],[47,8],[47,1],[46,4],[47,11],[46,4],[47,9],[46,2],[47,5],[46,8],[47,3],[46,4],[47,10],[46,1],[47,12],[46,2],[47,5],[46,8],[47,3],[46,4],[47,9],[46,4],[47,3],[46,4],[47,10],[46,1],[47,12],[46,2],[47,9],[46,4],[47,10],[46,1],[47,6],[46,8],[47,3],[46,4],[47,9],[46,2],[47,12],[46,2],[47,9],[46,4],[47,3],[46,4],[47,9],[47,4],[46,3],[47,8],[46,6],[47,1],[46,12],[47,2],[46,13],[47,2],[46,9],[47,4],[46,10],[47,1],[46,12],[47,1],[46,6],[47,8],[46,3],[47,8],[46,5],[47,2],[46,9],[47,4],[46,10],[47,1],[46,12],[47,1],[46,10],[47,4],[46,9],[47,2],[46,9],[47,4],[46,3],[47,8],[46,6],[47,1],[46,12],[47,1],[46,10],[47,4],[46,9],[47,2],[47,5],[46,8],[47,3],[46,4],[47,9],[46,4],[47,3],[46,8],[47,6],[46,1],[47,12],[46,2],[47,13],[93,11],[93,7],[93,14],[93,11],[93,13],[93,7],[93,14],[93,11],[93,13],[93,14],[93,11],[93,3],[46,12],[47,3],[46,12],[47,3],[46,12],[47,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[35,4],[35,8],[35,2],[35,1],[35,4],[35,2],[34,8],[35,5],[35,2],[35,8],[35,4],[35,1],[35,8],[35,2],[34,4],[35,9],[35,2],[35,4],[35,1],[35,10],[35,4],[35,1],[35,2],[34,9],[35,4],[35,2],[35,8],[35,5],[35,2],[35,8],[35,4],[34,11],[47,4],[47,3],[46,8],[47,5],[46,2],[47,13],[46,2],[47,12],[46,1],[47,6],[46,8],[47,7],[46,8],[47,3],[46,4],[47,9],[46,4],[47,3],[46,4],[47,9],[46,2],[47,12],[46,2],[47,13],[46,2],[47,8],[46,4],[47,2],[46,1],[47,12],[46,2],[47,1],[46,2],[47,4],[46,8],[47,3],[46,4],[47,8],[46,4],[47,2],[46,1],[47,12],[46,1],[47,2],[47,4],[46,8],[47,4],[46,3],[47,8],[46,4],[47,2],[46,1],[47,2],[46,12],[47,1],[46,2],[47,4],[46,8],[47,4],[46,3],[47,8],[46,4],[47,2],[46,1],[47,2],[46,12],[47,1],[46,2],[47,4],[46,9],[47,4],[46,3],[47,8],[46,2],[47,4],[46,1],[47,4],[46,3],[47,8],[46,2],[47,4],[46,1],[47,4],[46,10],[47,1],[46,4],[47,1],[47,8],[46,2],[47,12],[46,1],[47,4],[46,2],[47,8],[46,2],[47,5],[46,8],[47,4],[46,2],[47,1],[46,2],[47,12],[46,1],[47,2],[46,4],[23,8],[24,2],[23,5],[23,8],[23,2],[24,5],[46,8],[47,2],[46,1],[47,4],[46,2],[47,9],[46,2],[47,4],[46,8],[47,3],[46,4],[47,9],[46,2],[47,8],[46,1],[47,4],[46,1],[47,12],[46,2],[47,4],[46,1],[47,8],[47,1],[46,10],[47,1],[46,4],[47,2],[46,8],[47,1],[46,6],[47,1],[46,12],[47,2],[46,5],[47,2],[46,9],[47,4],[46,2],[47,1],[46,8],[47,1],[46,12],[47,2],[46,1],[47,4],[46,2],[47,1],[46,12],[47,2],[46,8],[47,1],[46,4],[47,1],[46,10],[47,4],[46,2],[47,1],[46,12],[47,2],[46,13],[47,2],[46,8],[47,1],[46,6],[47,8],[47,7],[46,8],[47,1],[46,4],[47,3],[46,4],[47,9],[46,6],[47,9],[46,2],[47,12],[46,2],[47,13],[46,2],[47,4],[46,1],[47,10],[46,4],[47,11],[46,4],[47,1],[46,2],[47,8],[46,2],[47,13],[46,2],[47,4],[46,1],[47,12],[46,2],[47,13],[46,2],[47,1],[46,8],[47,5],[46,2],[47,13],[46,2],[47,12],[46,1],[47,10],[46,4],[47,11],[47,4],[46,3],[47,4],[46,9],[47,2],[46,12],[47,1],[46,10],[47,4],[46,10],[47,1],[46,12],[47,2],[46,5],[47,8],[46,3],[47,4],[46,9],[47,4],[46,3],[47,8],[46,5],[47,2],[46,12],[47,1],[46,10],[47,4],[46,3],[47,4],[46,9],[47,2],[46,5],[47,8],[46,3],[47,4],[46,10],[47,1],[46,12],[47,2],[46,9],[47,2],[46,12],[47,2],[47,5],[46,8],[47,3],[46,8],[47,5],[46,8],[47,3],[46,4],[47,9],[46,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,8],[47,5],[46,2],[47,9],[46,4],[47,10],[46,1],[47,12],[46,1],[47,10],[46,4],[47,3],[46,4],[47,9],[46,2],[47,12],[46,1],[47,6],[46,8],[47,3],[46,4],[47,9],[46,4],[24,2],[23,9],[23,4],[23,2],[24,9],[23,4],[46,2],[47,9],[47,4],[46,3],[47,4],[46,9],[47,4],[46,3],[47,8],[46,6],[47,1],[46,12],[47,2],[46,9],[47,2],[46,12],[47,1],[46,10],[47,4],[46,3],[47,8],[46,5],[47,8],[46,3],[47,4],[46,9],[47,2],[46,12],[47,2],[46,9],[47,2],[46,12],[47,1],[46,6],[47,8],[46,3],[47,4],[46,9],[47,4],[46,3],[47,4],[46,10],[47,1],[46,12],[47,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,4],[47,9],[46,2],[47,12],[46,1],[47,6],[46,8],[47,3],[46,4],[47,11],[46,4],[47,9],[46,2],[47,13],[46,2],[47,13],[46,2],[47,12],[46,1],[47,14],[46,1],[47,12],[46,3],[47,12],[46,2],[47,13],[46,2],[47,13],[46,2],[47,9],[46,4],[47,10],[46,1],[47,14],[46,1],[47,12],[46,2],[47,9],[47,4],[46,11],[47,4],[46,3],[47,8],[46,5],[47,2],[46,13],[47,2],[46,12],[47,1],[46,10],[47,4],[46,11],[47,4],[46,9],[47,2],[46,5],[47,8],[46,7],[47,8],[46,3],[47,4],[46,9],[47,2],[46,12],[47,1],[46,10],[47,4],[46,3],[47,4],[46,9],[47,2],[46,5],[47,8],[46,6],[47,1],[46,10],[47,4],[46,9],[47,2],[46,12],[47,2],[47,9],[46,4],[47,3],[46,4],[47,9],[46,4],[47,3],[46,8],[47,5],[46,2],[47,12],[46,2],[47,9],[46,2],[47,12],[46,1],[47,6],[46,8],[47,3],[46,4],[47,9],[46,4],[47,10],[46,1],[47,6],[46,8],[47,5],[46,2],[47,9],[46,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,8],[47,5],[46,2],[47,9],[46,4],[47,3],[46,8],[47,6],[47,1],[46,12],[47,1],[46,10],[47,4],[46,9],[47,2],[46,12],[47,2],[46,9],[47,4],[46,3],[47,8],[46,5],[47,2],[23,8],[23,4],[23,3],[24,8],[23,4],[23,3],[47,8],[46,3],[47,4],[46,9],[47,2],[46,12],[47,1],[46,12],[47,2],[46,9],[47,4],[46,11],[47,4],[46,3],[47,8],[46,5],[47,2],[46,5],[47,8],[46,3],[47,4],[46,9],[47,2],[46,12],[47,2],[47,9],[46,4],[47,10],[46,1],[47,6],[46,8],[47,5],[46,2],[47,9],[46,4],[47,10],[46,1],[47,12],[46,2],[47,9],[46,4],[47,3],[46,4],[47,9],[46,4],[47,3],[46,8],[47,5],[46,2],[47,12],[46,2],[47,9],[46,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,8],[47,5],[46,2],[47,9],[46,4],[47,3],[46,4],[47,10],[46,1],[47,12],[47,2],[46,9],[47,2],[46,12],[47,1],[46,6],[47,8],[46,3],[47,8],[46,5],[47,2],[46,12],[47,1],[46,10],[47,4],[46,3],[47,4],[46,9],[47,2],[46,12],[47,1],[46,10],[47,4],[46,3],[47,8],[46,5],[47,2],[46,9],[47,4],[46,10],[47,1],[46,6],[47,8],[46,5],[47,2],[46,12],[47,2],[46,9],[47,4],[46,11],[47,4],[46,3],[47,8],[47,5],[46,2],[47,12],[46,2],[47,9],[46,4],[47,10],[46,1],[47,12],[46,2],[47,5],[46,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,4],[47,9],[46,4],[47,3],[46,8],[47,6],[46,1],[47,12],[46,2],[47,5],[46,8],[47,3],[46,8],[47,5],[46,2],[47,12],[46,1],[47,10],[46,4],[47,3],[46,8],[47,3],[46,4],[47,9],[46,2],[47,12],[47,1],[46,14],[47,1],[46,12],[47,2],[46,9],[47,4],[46,3],[47,8],[46,5],[47,2],[46,12],[47,1],[46,10],[47,4],[46,9],[47,2],[46,5],[47,8],[46,3],[47,4],[46,9],[47,2],[46,12],[47,1],[46,12],[47,2],[46,9],[47,2],[46,12],[47,2],[46,9],[47,4],[46,3],[47,4],[46,9],[47,4],[46,3],[47,8],[46,5],[47,2],[46,12],[47,1],[47,10],[46,4],[47,3],[46,8],[47,5],[46,2],[47,13],[46,2],[47,12],[46,1],[47,10],[46,4],[47,11],[46,4],[47,9],[46,2],[47,12],[46,2],[47,13],[46,2],[47,5],[46,8],[47,6],[46,1],[47,14],[46,1],[47,12],[46,2],[47,9],[46,4],[47,3],[46,12],[47,3],[46,12],[47,3],[46,12],[47,3],[46,12],[47,3],[46,12],[47,3],[46,12],[47,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[47,12],[46,3],[35,4],[35,8],[35,1],[35,2],[35,8],[34,1],[35,4],[35,10],[35,1],[35,4],[35,2],[35,8],[35,4],[35,2],[34,1],[35,12],[35,2],[35,1],[35,4],[35,10],[35,4],[35,1],[34,2],[35,12],[35,2],[35,1],[35,8],[35,6],[35,1],[35,8],[35,4],[34,11],[93,5],[93,10],[93,15],[94,6],[93,9],[93,15],[93,3],[93,12],[93,15],[93,5],[93,10]];
+  // 原谱全部 3 根长条（[判定时间 ms, 轨位掩码, 持续 ms]）：197820 轨0+轨1 双押 1200ms；343217 轨3 2232ms。三根都是独处的（长条期间其它轨没有键）
+  var EPS_HOLDS = [[197820, 3, 1200], [343217, 8, 2232]];
+  // 四段变速（原谱 TimingPoints 的每拍毫秒数）；prog = 和弦进行起位
+  var EPS_SECS = [
+    { k: 'eps_189', bpm: 189.8, beat: 316.122307692308, t0: 2521,   t1: 97363,  role: 'lead', oct: 0, prog: 0 },
+    { k: 'eps_350', bpm: 350,   beat: 171.428571428571, t0: 97363,  t1: 204163, role: 'lead', oct: 12, prog: 3, hat8: true },
+    { k: 'eps_155', bpm: 155,   beat: 387.0968,         t0: 204163, t1: 295217, role: 'arp',  oct: 0, prog: 2 },
+    { k: 'eps_215', bpm: 215,   beat: 279.069767441861, t0: 295217, t1: 409400, role: 'arp',  oct: 12, prog: 0 }
+  ];
+  var EPS_END = 409400; // 最后一个键 407868ms + 收尾留白
+
+  // 入门 · 128 BPM，每行 16 个八分音符，行尾空 4 个八分音符（保持原版手感）
+  var EASY_PATTERNS = [
+    "1.2.3.4.2.3.4.1.",
+    "1.1.2.2.3.3.4.4.",
+    "1.2.3.4.4.3.2.1.",
+    "12.34.14.23.....",
+    "1.4.2.3.1.4.2.3.",
+    "1234....1234....",
+    "1..2..3.4..3.2..",
+    "1.2.3.4.2.3.2.4.",
+    "1234.123.1234.12",
+    "1.2.3.4.3.2.1..."
+  ];
+
+  function buildDanChart(bpm){
+    var step = 60000 / bpm / 4, bar = step * 16;
+    var lead = bar * 2; // pre 2 小节
+    var notes = [], barIdx = 0;
+    for (var si = 0; si < DAN_SECTIONS.length; si++){
+      var sec = DAN_SECTIONS[si], bars = sec.bars, secBar0 = barIdx;
+      for (var bi = 0; bi < bars.length; bi++, barIdx++){
+        var str = bars[bi], base = lead + barIdx * bar;
+        var gs = bar / str.length; // 16 格 = 16 分网格；32 格 = 32 分网格；64 格 = 64 分网格（「乱」段的错位散打 / 碎核）
+        for (var i = 0; i < str.length; i++){
+          var lanes = TOKENS[str.charAt(i)];
+          if (!lanes) continue;
+          for (var q = 0; q < lanes.length; q++){
+            notes.push({ t: base + i * gs, lane: lanes[q], judged: false, res: '', chord: lanes.length });
+          }
+        }
+      }
+      // 长条（hold）：holds: [小节序号(段内), 起始 64 格, 长度 64 格, 轨道位掩码]
+      var hs = sec.holds || [], hcell = bar / 64;
+      for (var hi = 0; hi < hs.length; hi++){
+        var h = hs[hi], th = lead + (secBar0 + h[0]) * bar + h[1] * hcell, dh = h[2] * hcell;
+        var hm = h[3], hcnt = 0, q2;
+        for (q2 = 0; q2 < 4; q2++) if (hm & (1 << q2)) hcnt++;
+        for (q2 = 0; q2 < 4; q2++){
+          if (!(hm & (1 << q2))) continue;
+          var hd = { t: th, lane: q2, judged: false, res: '', chord: hcnt, hold: dh, holding: false, tail: null };
+          var tl = { t: th + dh, lane: q2, judged: false, res: '', chord: 1, tail: true, head: hd };
+          hd.tl = tl;
+          notes.push(hd); notes.push(tl);
+        }
+      }
+    }
+    notes.sort(function(x, y){ return x.t - y.t || x.lane - y.lane || (x.tail ? 1 : 0) - (y.tail ? 1 : 0); });
+    return { notes: notes, endT: lead + barIdx * bar + 900 };
+  }
+
+
+  /* ===== 炼狱·Epsilon：原谱直录（osu 2259547）谱面 + 谱面驱动配乐 ===== */
+  // 谱面：EPS_EV 逐条展开成判定点；EPS_HOLDS 的轨位换成「头 + 尾」两根长条（和困难档同一套长条机制）
+  function buildHellChart(){
+    var notes = [], t = 0, i, q, h, m, hd;
+    for (i = 0; i < EPS_EV.length; i++){
+      t += EPS_EV[i][0]; m = EPS_EV[i][1];
+      var cnt = 0;
+      for (q = 0; q < 4; q++) if (m & (1 << q)) cnt++;
+      for (q = 0; q < 4; q++){
+        if (!(m & (1 << q))) continue;
+        hd = null;
+        for (h = 0; h < EPS_HOLDS.length; h++) if (EPS_HOLDS[h][0] === t && (EPS_HOLDS[h][1] & (1 << q))) hd = EPS_HOLDS[h];
+        if (hd){
+          var H = { t: t, lane: q, judged: false, res: '', chord: cnt, hold: hd[2], holding: false, tail: null };
+          var T = { t: t + hd[2], lane: q, judged: false, res: '', chord: 1, tail: true, head: H };
+          H.tl = T; notes.push(H); notes.push(T);
+        } else {
+          notes.push({ t: t, lane: q, judged: false, res: '', chord: cnt });
+        }
+      }
+    }
+    notes.sort(function(x, y){ return x.t - y.t || x.lane - y.lane || (x.tail ? 1 : 0) - (y.tail ? 1 : 0); });
+    return { notes: notes, endT: EPS_END };
+  }
+
+  // 配乐：① 8 拍预备 → ② 每段按自己的拍子铺 4/4 鼓组 + 小节和弦垫（暗场休息也不断拍）→ ③ 每个判定点逐音跟谱（旋律按轨位取和弦音 + 贝斯），保证零缺音
+  function buildHellMusic(){
+    var ev = [];
+    function add(t, inst, v, f, d){ ev.push({ t: t, inst: inst, v: v, f: f || 0, d: d || 0 }); }
+    var i, k, q, b, si;
+    var S1 = EPS_SECS[0];
+    for (k = 0; k < 8; k++){                         // 开场 8 拍：第 8 拍正好落原谱第一个键 2521ms
+      var tk = S1.t0 - (8 - k) * S1.beat;
+      if (tk < 0) continue;
+      add(tk, 'hat', 0.09, 0);
+      if (k === 0 || k === 4) add(tk, 'kick', 0.6, 0);
+    }
+    for (si = 0; si < EPS_SECS.length; si++){
+      var sec0 = EPS_SECS[si], beat0 = sec0.beat, bar0 = beat0 * 4, s16 = bar0 / 16;
+      var nb = Math.max(1, Math.ceil((sec0.t1 - sec0.t0) / bar0));
+      for (b = 0; b < nb; b++){
+        var tb = sec0.t0 + b * bar0, pc = PROG[(sec0.prog + b) % 4];
+        if (tb >= sec0.t1) break;
+        for (q = 0; q < pc.pad.length; q++) add(tb, 'pad', 0.04, pc.pad[q], bar0 * 0.95);
+        for (k = 0; k < 16; k++){
+          var td = tb + k * s16;
+          if (td >= sec0.t1) break;
+          if (k === 0 || k === 8) add(td, 'kick', 0.72, 0);
+          else if (k === 4 || k === 12) add(td, 'snare', 0.24, 0);
+          else if (k % 2 === 0) add(td, 'hat', 0.085, 0);
+          else if (!sec0.hat8) add(td, 'hat', 0.034, 0);
+        }
+      }
+    }
+    var t = 0, sci = 0;
+    for (i = 0; i < EPS_EV.length; i++){
+      t += EPS_EV[i][0];
+      var mask = EPS_EV[i][1];
+      while (sci < EPS_SECS.length - 1 && t >= EPS_SECS[sci].t1) sci++;
+      var sec = EPS_SECS[sci], beat = sec.beat, bar = beat * 4;
+      var rel = t - sec.t0, bi = Math.floor(rel / bar);
+      var c = PROG[(sec.prog + bi) % 4];
+      var pos = (rel - bi * bar) / bar * 16;         // 0..16 的 16 分坐标
+      var ip = Math.round(pos), near = Math.abs(pos - ip) < 0.02;
+      var p4 = near ? ip % 4 : -1;
+      var cnt = 0; for (q = 0; q < 4; q++) if (mask & (1 << q)) cnt++;
+      var gapN = (i + 1 < EPS_EV.length) ? EPS_EV[i + 1][0] : 220;
+      var sd = Math.max(24, Math.min(gapN * 0.95, beat / 2));
+      var tv = (sec.role === 'lead' ? 0.15 : 0.17) / Math.sqrt(cnt);
+      if (p4 === 0) tv *= 1.3;
+      for (q = 0; q < 4; q++){
+        if (!(mask & (1 << q))) continue;
+        var fq = (q === 3 ? c.arp[0] + 12 : c.arp[q]) + sec.oct;
+        add(t, sec.role, tv, fq, sd);
+      }
+      add(t, 'bass', p4 === 0 ? 0.17 : (near ? 0.1 : 0.06), c.bass + (p4 === 0 ? 0 : 12), Math.min(sd, beat));
+    }
+    ev.sort(function(x, y){ return x.t - y.t; });
+    return ev;
+  }
+
+  function buildEasyChart(bpm){
+    var eighth = 60000 / bpm / 2, bar = eighth * 8;
+    var lead = bar * 2;
+    var notes = [], t = lead, barIdx = 0;
+    for (var p = 0; p < EASY_PATTERNS.length; p++){
+      var s = EASY_PATTERNS[p], base = lead + barIdx * bar * 1.5;
+      // 每行 16 个八分音符 = 2 小节，后面再空 4 个八分音符 = 1 小节 —— 一共 3 小节
+      for (var i = 0; i < s.length; i++){
+        var c = s.charAt(i);
+        if (c >= '1' && c <= '4') notes.push({ t: base + i * eighth, lane: +c - 1, judged: false, res: '', chord: 1 });
+      }
+      barIdx += 3;
+    }
+    notes.sort(function(x, y){ return x.t - y.t; });
+    return { notes: notes, endT: lead + barIdx * bar + 1200 };
+  }
+
+  var DIFFS = {
+    easy: {
+      id: 'easy', name: '入门', label: '入门 · 128',
+      bpm: 128, speed: 0.9, perfect: 58, good: 118,
+      buildChart: function(){ return buildEasyChart(128); },
+      buildMusic: function(){ return buildMusic(128, true); },
+      descHtml: '128 BPM · 轻量合成伴奏，单键八分音符为主<br>D F J K 四条轨道，落到判定线时按下<br>右下角「流速」可 1.0x–3.0x 调下落速度'
+    },
+    dan: {
+      id: 'dan', name: '困难', tag: '困难·148bpm', label: '困难·148bpm',
+      bpm: 148, speed: 1.15, perfect: 45, good: 95,
+      buildChart: function(){ return buildDanChart(148); },
+      buildMusic: function(){ return buildDanMusic(148); },
+      descHtml: '148 BPM · 原创合成 BGM（Am–F–C–G），旋律/贝斯/鼓逐音跟着谱面生成——每个音符落点都有对应的音和重音，喘息小节音乐也留白<br>叠（和弦 trill、双押/三押推进）· 切（16 分楼梯/交互，绝不连键）· 技（三押夹单键 handstream）· 乱（32 分错位散打）· 碎核（64 分网格碎拍：32 分连打 / 切分空拍 / 三连音步，三段逐段加码）· 长条（按住到尾巴：叠段/技段/calm/收尾共 12 条双押长条+单条，碎核段纯碎键）<br>共 120 小节 ≈ 3 分 18 秒 · 参照 osu!mania 4K 写法而制 · 右下角「流速」可 1.0x–3.0x · 底部可开关音乐/调音量'    },
+    hell: {
+      id: 'hell', name: '炼狱', tag: '炼狱·Epsilon', label: '炼狱·Epsilon',
+      bpm: 190, speed: 1.5, perfect: 35, good: 70,
+      external: true, audioFile: 'X-Epsilon.mp3', audioOffset: 50, bgFile: 'X-Epsilon.jpg',
+      buildChart: function(){ return buildHellChart(); },
+      buildMusic: function(){ return buildHellMusic(); },
+      descHtml: '原谱直录 · osu!mania 4K 2259547『~ EXTRA-EPSILON ~ (Marathon)』/ Thaumiel · 9,703 个物件 · 9,706 个判定点 · 6 分 49 秒，时间与轨位 1:1 照搬原谱<br>① 189.8 BPM（97 秒）：16 分叠壁——三押/四押 + 同轨 16 分 jack（79ms）· ② 350 BPM（107 秒）：16 分 43ms + 32 分 21ms 连打、14ms 碎步四连滚 · ③ 155 BPM（91 秒）：32 分单键 trill（32ms，每秒 31 键）· ④ 215 BPM（113 秒）：24 分叠壁（47ms）+ 四押<br>长条 3 根（197.8s 轨0+轨1 双押 1.2s；343.2s 轨3 2.23s，均独处可按）· 配乐＝原曲 X-Epsilon.mp3（+50ms 起始偏移对齐，暂停/重开/切档同步启停；万一加载失败自动退回谱面合成配乐）· 背景＝X-Epsilon.jpg（暗色遮罩）· 判定 Perfect ±35 / Good ±70 · 最短间隔 2ms，建议热身后再来'
+    }
+  };
+
+
+  /* =====================================================================
+     v23：谱包导入
+       · 本地谱包：tools/import_pack.py 把 .osk 解压到 maps/<包>/，每个 .osu 转成 .json，
+         并打包成 maps/index.js（window.DFJK_PACKS）——<script> 加载，file:// 也能用
+       · 页面手选：FileReader 读 .osu（页内解析）或转换好的 .json → 临时档，不写磁盘
+     每张谱注册成一个额外难度档「导入 · 曲名 [难度名]」，流速/判定/打击音/自动演示/最高分全走原有逻辑
+     ===================================================================== */
+  var IMP_MAX_NOTES = 40000;
+  function clampV(v, a, b){ return v < a ? a : v > b ? b : v; }
+  function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fmtDur(ms){ var s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60); s = s % 60; return m + ':' + (s < 10 ? '0' : '') + s; }
+
+  function chartStats(objs, tps){
+    var i, notes = objs.length, holds = 0, first = notes ? objs[0][0] : 0, last = 0;
+    for (i = 0; i < notes; i++){ if (objs[i][2] > 0) holds++; var e = Math.max(objs[i][0], objs[i][2]); if (e > last) last = e; }
+    var dur = Math.max(1, last - first), lo = 1e9, hi = 0;
+    tps = tps || [];
+    for (i = 0; i < tps.length; i++) if (tps[i].uninherited && tps[i].beatLength > 0){ var b = 60000 / tps[i].beatLength; if (b < lo) lo = b; if (b > hi) hi = b; }
+    var bpm = hi ? (Math.round(hi) - Math.round(lo) <= 1 ? String(Math.round(lo)) : Math.round(lo) + '–' + Math.round(hi)) : '';
+    return { notes: notes, taps: notes - holds, holds: holds, judgments: notes + holds, firstTime: first, lastTime: last, endTime: last + 1400, durationMs: dur, nps: notes ? Math.round(notes / (dur / 1000) * 10) / 10 : 0, bpm: bpm, skipped: 0 };
+  }
+
+  // .osu 文本 → dfjk-chart/1（规则与 tools/import_pack.py 一致：4K 原样，非 4K 映射到最近列；长条 [t, lane, 结束毫秒]，单点 [t, lane, 0]）
+  function parseOsuText(text){
+    text = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    var lines = text.split('\n'), sec = {}, cur = null, i;
+    for (i = 0; i < lines.length; i++){
+      var s = lines[i].trim();
+      if (!s) continue;
+      if (s.charAt(0) === '[' && s.charAt(s.length - 1) === ']'){ cur = s.slice(1, -1).trim(); if (!sec[cur]) sec[cur] = []; continue; }
+      if (cur) sec[cur].push(s);
+    }
+    function kv(name){ var o = {}, a = sec[name] || []; for (var j = 0; j < a.length; j++){ var p = a[j].indexOf(':'); if (p > 0) o[a[j].slice(0, p).trim()] = a[j].slice(p + 1).trim(); } return o; }
+    function num(x, d){ var v = parseFloat(x); return isNaN(v) ? d : v; }
+    var gen = kv('General'), meta = kv('Metadata'), dif = kv('Difficulty'), warn = [];
+    var srcKeys = clampV(Math.round(num(dif.CircleSize, 4)), 1, 18);
+    if (srcKeys !== 4) warn.push('原谱 ' + srcKeys + 'K，已映射到 4 列');
+    var mode = Math.round(num(gen.Mode, 0));
+    if (mode !== 3) warn.push('Mode=' + gen.Mode + ' 不是 osu!mania(3)，按 4 列近似处理');
+    var audio = gen.AudioFilename || '', bg = null, breaks = [], ev = sec.Events || [];
+    for (i = 0; i < ev.length; i++){
+      var e = ev[i]; if (e.indexOf('//') === 0) continue;
+      if (e.indexOf('0,0,') === 0 || e.indexOf('Background,') === 0){
+        var mm = e.match(/"([^"]+)"/);
+        if (mm && /\.(jpe?g|png)$/i.test(mm[1].trim())){ if (!bg) bg = mm[1].trim(); continue; }
+      }
+      if (e.indexOf('2,') === 0 || e.indexOf('Break,') === 0){ var bp = e.split(','); if (bp.length >= 3) breaks.push([Math.round(num(bp[1], 0)), Math.round(num(bp[2], 0))]); }
+    }
+    var tps = [], tp = sec.TimingPoints || [];
+    for (i = 0; i < tp.length; i++){
+      var p = tp[i].split(','); if (p.length < 2) continue;
+      var tt = num(p[0], -1), bl = num(p[1], 0); if (tt < 0) continue;
+      var uninh = p.length > 6 ? (p[6].trim() !== '0') : (bl > 0);
+      if (uninh && bl <= 0) continue;
+      tps.push({ time: Math.round(tt), beatLength: Math.round(bl * 1e6) / 1e6, meter: p.length > 2 ? Math.round(num(p[2], 4)) : 4, uninherited: uninh });
+    }
+    tps.sort(function(a, b){ return a.time - b.time || (a.uninherited === b.uninherited ? 0 : a.uninherited ? -1 : 1); });
+    var ho = sec.HitObjects || [], objs = [], skipped = 0;
+    for (i = 0; i < ho.length; i++){
+      var q = ho[i].split(','); if (q.length < 5) continue;
+      var t = Math.round(num(q[2], -1)), typ = Math.round(num(q[3], 0)); if (t < 0) continue;
+      var end = 0;
+      if (typ & 128){ end = Math.round(num(String(q[5] || '').split(':')[0], t)); if (end <= t + 1) end = 0; }
+      else if (!(typ & 1)){ skipped++; continue; }
+      var x = num(q[0], 0), lane;
+      if (srcKeys === 4) lane = clampV(Math.floor(x * 4 / 512), 0, 3);
+      else { var col = clampV(Math.floor(x * srcKeys / 512), 0, srcKeys - 1); lane = clampV(Math.floor(col * 4 / srcKeys), 0, 3); }
+      objs.push([t, lane, end]);
+    }
+    objs.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+    var st = chartStats(objs, tps); st.skipped = skipped;
+    return {
+      format: 'dfjk-chart/1', source: 'osu', title: meta.Title || '未命名', titleUnicode: meta.TitleUnicode || meta.Title || '未命名',
+      artist: meta.Artist || '', creator: meta.Creator || '', version: meta.Version || 'Normal', tags: meta.Tags || '',
+      beatmapId: Math.round(num(meta.BeatmapID, 0)), beatmapSetId: Math.round(num(meta.BeatmapSetID, 0)),
+      general: { audioFilename: audio, audioLeadIn: Math.round(num(gen.AudioLeadIn, 0)), previewTime: Math.round(num(gen.PreviewTime, -1)), mode: mode, sampleSet: gen.SampleSet || '' },
+      difficulty: { hp: num(dif.HPDrainRate, 0), od: num(dif.OverallDifficulty, 0), ar: num(dif.ApproachRate, num(dif.OverallDifficulty, 0)), circleSize: num(dif.CircleSize, 4), sliderMultiplier: num(dif.SliderMultiplier, 0) },
+      events: { background: bg, breaks: breaks }, audio: audio, background: bg, audioPath: null, bgPath: null,
+      audioOffset: 0, keys: 4, sourceKeys: srcKeys, mapped: srcKeys !== 4, timingPoints: tps, stats: st, hitObjects: objs, warn: warn
+    };
+  }
+
+  // 谱面 JSON → 游戏音符（每次开始都重建，判定状态互不影响）；长条同炼狱/困难：头 + 尾两根
+  function buildImportedChart(chart){
+    var objs = chart.hitObjects || [], notes = [], i2 = 0, n = objs.length;
+    while (i2 < n){
+      var j = i2, t0 = objs[i2][0];
+      while (j < n && objs[j][0] === t0) j++;
+      var cnt = j - i2;
+      for (var i = i2; i < j; i++){
+        var t = objs[i][0], lane = objs[i][1], end = objs[i][2];
+        if (end && end - t > 1){
+          var hd = { t: t, lane: lane, judged: false, res: '', chord: cnt, hold: end - t, holding: false, tail: null };
+          var tl = { t: end, lane: lane, judged: false, res: '', chord: 1, tail: true, head: hd };
+          hd.tl = tl; notes.push(hd); notes.push(tl);
+        } else {
+          notes.push({ t: t, lane: lane, judged: false, res: '', chord: cnt });
+        }
+      }
+      i2 = j;
+    }
+    notes.sort(function(x, y){ return x.t - y.t || x.lane - y.lane || (x.tail ? 1 : 0) - (y.tail ? 1 : 0); });
+    var endT = (chart.stats && chart.stats.endTime) || (notes.length ? notes[notes.length - 1].t + 1400 : 3000);
+    return { notes: notes, endT: endT };
+  }
+
+  // 没配乐 / 配乐加载失败时的兜底：按 [TimingPoints] 每拍一下底鼓（2、4 拍军鼓，反拍轻擦片），无 TimingPoints 则无声
+  function buildBeatMusic(tps, endT){
+    var ev = [], ups = [], i;
+    tps = tps || [];
+    for (i = 0; i < tps.length; i++) if (tps[i].uninherited && tps[i].beatLength > 0) ups.push(tps[i]);
+    if (!ups.length) return ev;
+    endT = Math.max(1000, Math.min(endT || 60000, 1200000));
+    for (i = 0; i < ups.length; i++){
+      var a = ups[i].time, b = i + 1 < ups.length ? ups[i + 1].time : endT;
+      if (b > endT) b = endT;
+      var bl = ups[i].beatLength, beat = 0, t = a;
+      while (t < b && ev.length < 30000){
+        var ti = Math.round(t), m = beat % 4;
+        ev.push({ t: ti, inst: 'kick', v: m === 0 ? 0.6 : 0.45, f: 0, d: 0 });
+        if (m === 1 || m === 3) ev.push({ t: ti, inst: 'snare', v: 0.2, f: 0, d: 0 });
+        ev.push({ t: ti + bl / 2, inst: 'hat', v: 0.06, f: 0, d: 0 });
+        beat++; t += bl;
+      }
+    }
+    ev.sort(function(x, y){ return x.t - y.t; });
+    return ev;
+  }
+
+  // 把一张谱面 JSON 变成 DIFFS 里的一个额外档；packDir 是相对页面的谱包目录（本地谱包才有，手选的临时档为 null）
+  function makeImportedDiff(id, chart, packDir){
+    var objs = (chart && chart.hitObjects) || [];
+    if (!objs.length) return { err: '没有音符' };
+    if (objs.length > IMP_MAX_NOTES) return { err: '音符太多（' + objs.length + ' > ' + IMP_MAX_NOTES + '），跳过防卡死' };
+    var tps = chart.timingPoints || [], st = chart.stats || chartStats(objs, tps);
+    var od = (chart.difficulty && typeof chart.difficulty.od === 'number') ? chart.difficulty.od : 8;
+    var perf = clampV(Math.round(64 - 3 * od), 25, 70), good = clampV(Math.round(97 - 3 * od), perf + 20, 130);
+    if (chart.judge && chart.judge.perfect > 0){ perf = chart.judge.perfect; good = chart.judge.good > perf ? chart.judge.good : perf + 30; }
+    var speed = chart.speed || (st.nps >= 11 ? 1.5 : st.nps >= 6 ? 1.3 : 1.15);
+    var audioOk = !!(chart.audioUrl || (packDir && chart.audioPath)), bgOk = !!(chart.bgUrl || (packDir && chart.bgPath));   // v25：浏览器导入的谱包用 Blob URL
+    var title = chart.title || '未命名', ver = chart.version || '';
+    var offset = chart.audioOffset || 0;
+    var info = [];
+    info.push('导入 · <b>' + escHtml(title) + '</b> [' + escHtml(ver) + ']');
+    var by = []; if (chart.artist) by.push(escHtml(chart.artist)); if (chart.creator) by.push('谱师 ' + escHtml(chart.creator)); if (st.bpm) by.push(escHtml(st.bpm) + ' BPM');
+    if (by.length) info.push(by.join(' · '));
+    info.push(escHtml(String(st.notes)) + ' 音符（' + st.holds + ' 长条）· ' + st.judgments + ' 判定 · ' + fmtDur(st.durationMs) + ' · ' + od + ' OD → 判定 ±' + perf + '/' + good + 'ms · 默认流速 ' + speed + 'x');
+    info.push(audioOk ? ('配乐 ' + escHtml(chart.audioPath) + (offset ? '（偏移 ' + (offset > 0 ? '+' : '') + offset + 'ms）' : ''))
+                      : (chart.audio ? '配乐 ' + escHtml(chart.audio) + ' 未随谱载入 → 用节拍鼓点伴奏' : '原谱没写配乐 → 用节拍鼓点伴奏'));
+    if (bgOk) info.push('背景 ' + escHtml(chart.bgPath));
+    if (chart.mapped) info.push('原谱 ' + chart.sourceKeys + 'K，已映射到 4 列');
+    return {
+      id: id, name: '导入', imp: true, tag: '导入 · ' + title, label: '导入 · ' + title + ' [' + ver + ']',
+      bpm: st.bpm, speed: speed, perfect: perf, good: good,
+      external: audioOk, audioFile: audioOk ? (chart.audioUrl || (packDir + '/' + chart.audioPath)) : null, audioOffset: offset,
+      dark: bgOk, bgFile: bgOk ? (chart.bgUrl || (packDir + '/' + chart.bgPath)) : null,
+      descHtml: info.join('<br>'),
+      buildChart: function(){ return buildImportedChart(chart); },
+      buildMusic: function(){ return buildBeatMusic(tps, st.endTime); },
+      sub: st.notes + ' 键' + (st.holds ? ' / ' + st.holds + ' 长条' : '') + ' · ' + fmtDur(st.durationMs) + ' · ' + speed + 'x · ' + (audioOk ? '配乐' : '节拍鼓点')
+    };
+  }
+
+  // v24：导入档不再铺在难度区，收进「打击音」下方的折叠栏（#impFold）；按谱包分组，包内按难度升序
+  var $fold = document.getElementById('impFold'), $foldH = document.getElementById('foldH'), $foldB = document.getElementById('foldB');
+  var $foldList = document.getElementById('foldList'), $foldCnt = document.getElementById('foldCnt'), $foldCur = document.getElementById('foldCur'), $foldEmpty = document.getElementById('foldEmpty');
+  var foldGroups = {};
+  var impSetOwner = {};   // v25：BeatmapSetID → { key, name, browser }，同一曲包不重复导入
+  function foldOpen(open){
+    if (!$fold || !$foldB) return;
+    open = !!open;
+    $fold.classList.toggle('open', open);
+    $foldB.hidden = !open;
+    $foldH.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if ($foldH) $foldH.addEventListener('click', function(){ foldOpen($foldB.hidden); });
+  function foldGroup(key, title){
+    if (foldGroups[key]) return foldGroups[key];
+    var g = document.createElement('div'); g.className = 'fold-pack-g';
+    var h = document.createElement('div'); h.className = 'fold-pack';
+    var hb = document.createElement('b'); hb.textContent = title || '未命名谱包';
+    var hs = document.createElement('span'); hs.className = 'gf-n';
+    h.appendChild(hb); h.appendChild(hs); g.appendChild(h);
+    $foldList.appendChild(g);
+    foldGroups[key] = g;
+    return g;
+  }
+  function updFold(){
+    if (!$foldList) return;
+    var gs = $foldList.children, tot = 0;
+    for (var i = 0; i < gs.length; i++){
+      var nb = gs[i].querySelectorAll('.diff').length, sn = gs[i].querySelector('.gf-n');
+      if (sn) sn.textContent = '· ' + nb + ' 档';
+      tot += nb;
+    }
+    if ($foldCnt) $foldCnt.textContent = gs.length ? ('· ' + gs.length + ' 包 · ' + tot + ' 档') : '· 空';
+    if ($foldEmpty) $foldEmpty.hidden = gs.length > 0;
+  }
+  function updFoldCur(){
+    if (!$foldCur) return;
+    var d = DIFFS[S.diff];
+    var t = (d && d.imp) ? ('当前：' + String(d.label || '').replace(/^导入 · /, '')) : '';
+    $foldCur.textContent = t;
+    $foldCur.title = t;
+  }
+  function addImpButton(diff, groupEl){
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'diff imp'; b.setAttribute('data-d', diff.id);
+    b.innerHTML = '<b>' + escHtml(diff.label) + '</b><small>' + escHtml(diff.sub) + '</small>';
+    (groupEl || $foldList).appendChild(b);
+    updFold();
+  }
+  // 难度排序：音符数 → 长条数 → OD → 版本名（升序）；不再按文件名字母序
+  function impRank(ch){
+    var st = (ch && (ch.stats || ch)) || {};
+    return [+(st.notes || 0), +(st.holds || 0), +((ch && ch.difficulty && ch.difficulty.od) || 0)];
+  }
+  function impCmp(a, b){
+    var ra = impRank(a), rb = impRank(b), i;
+    for (i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+    return String((a && a.version) || '').localeCompare(String((b && b.version) || ''));
+  }
+
+  var impSeq = 0;
+  function registerImported(id, chart, packDir, silent, groupEl){
+    var d = makeImportedDiff(id, chart, packDir);
+    if (d.err){ if (!silent) impSay('跳过：' + d.err, 'err'); return null; }
+    DIFFS[id] = d;
+    addImpButton(d, groupEl);
+    return d;
+  }
+
+  // 本地谱包（maps/index.js → window.DFJK_PACKS）
+  function loadLocalPacks(){
+    var packs = window.DFJK_PACKS || [], n = 0;
+    for (var p = 0; p < packs.length; p++){
+      var pack = packs[p] || {}, charts = pack.charts || [];
+      var key = String(pack.id || p).replace(/[^A-Za-z0-9_-]/g, '_');
+      for (var q0 = 0; q0 < charts.length; q0++){ var sid0 = charts[q0] && charts[q0].beatmapSetId; if (sid0) impSetOwner[String(sid0)] = { key: key, name: pack.name || pack.id || key, browser: false }; }
+      var rows = [];
+      for (var c = 0; c < charts.length; c++) rows.push({ i: c, ch: charts[c] || {} });   // 保留原下标 i，档位 id 不变（最高分存档不丢）
+      rows.sort(function(a, b){ return impCmp(a.ch, b.ch); });
+      var g = foldGroup(key, pack.name || pack.id || ('谱包 ' + (p + 1))), added = 0;
+      for (var k = 0; k < rows.length; k++){
+        var id = 'imp-' + key + '-' + rows[k].i;
+        if (DIFFS[id]) continue;
+        if (registerImported(id, rows[k].ch, pack.dir || ('maps/' + pack.id), true, g)) added++;
+      }
+      if (!added && g.parentNode === $foldList){ $foldList.removeChild(g); delete foldGroups[key]; }
+      n += added;
+    }
+    updFold();
+    if (n) impSay('已载入 ' + n + ' 张导入谱面（maps/）· 导入新谱包点下面「导入谱包」选 .osz', 'ok');
+  }
+
+  // 页面手选文件（FileReader；不写磁盘，刷新即消失）
+  var $impBtn = document.getElementById('impBtn'), $impFile = document.getElementById('impFile'), $impMsg = document.getElementById('impMsg');
+  function impSay(msg, cls){ if (!$impMsg) return; $impMsg.textContent = msg; $impMsg.className = cls || ''; }
+  function readAsText(file){ return new Promise(function(res, rej){ var r = new FileReader(); r.onload = function(){ res(String(r.result || '')); }; r.onerror = function(){ rej(r.error || new Error('读取失败')); }; r.readAsText(file); }); }
+  function processPlainJobs(jobs){
+    impSay('读取中…', '');
+    return Promise.all(jobs.map(function(fn){ return fn(); })).then(function(groups){
+      var added = 0, lastId = null, names = [], errs = [], fileG = null;
+      for (var g = 0; g < groups.length; g++){
+        var arr = groups[g];
+        for (var c = 0; c < arr.length; c++){
+          var id = 'imp-file-' + (++impSeq);
+          var d = makeImportedDiff(id, arr[c], null);
+          if (d.err){ errs.push(d.err); continue; }
+          if (!fileG) fileG = foldGroups['__file__'] || foldGroup('__file__', '手选谱面（临时）');
+          DIFFS[id] = d; addImpButton(d, fileG); added++; lastId = id;
+          names.push((arr[c].title || '未命名') + (arr[c].version ? ' [' + arr[c].version + ']' : ''));
+        }
+      }
+      if (lastId) setDiff(lastId);
+      updFold();
+      if (added) impSay('已导入 ' + added + ' 张：' + names.join('、') + '（单个 .osu/.json 没带配乐，用节拍鼓点伴奏；要配乐请导 .osz）', 'ok');
+      else impSay('没导入成功' + (errs.length ? '：' + errs.join('；') : ''), 'err');
+    }).catch(function(e){ impSay('导入失败：' + ((e && e.message) || e), 'err'); });
+  }
+  // v25：按文件类型分流——.osz/.osk/.zip 走浏览器解压导入（存 IndexedDB）；.osu/.json 仍走临时手选
+  function handleImportFiles(files){
+    var oszList = [], jobs = [], i;
+    for (i = 0; i < files.length; i++){
+      (function(f){
+        var name = f.name || '';
+        if (/\.(osz|osk|zip)$/i.test(name)){ oszList.push(f); return; }
+        if (/\.osu$/i.test(name)) jobs.push(function(){ return readAsText(f).then(function(txt){
+          var ch = parseOsuText(txt);
+          if (!ch.title || ch.title === '未命名') ch.title = name.replace(/\.osu$/i, '');
+          return [ch];
+        }); });
+        else if (/\.json$/i.test(name)) jobs.push(function(){ return readAsText(f).then(function(txt){
+          var j = JSON.parse(txt), out = [];
+          if (j && j.hitObjects) out.push(j);
+          else if (j && j.charts){ for (var q = 0; q < j.charts.length; q++) if (j.charts[q] && j.charts[q].hitObjects) out.push(j.charts[q]); }
+          if (!out.length) throw new Error(name + ' 里没有谱面数据（pack.json 只是目录，请选谱面 .json 或 .osu）');
+          return out;
+        }); });
+      })(files[i]);
+    }
+    if (!oszList.length && !jobs.length){ impSay('请选 .osz / .osk / .zip 谱包，或单个 .osu / .json 谱面文件', 'err'); return; }
+    var p = Promise.resolve();
+    for (i = 0; i < oszList.length; i++){
+      (function(f){
+        p = p.then(function(){
+          return importOszFile(f).then(function(r){
+            if (r && r.skipped) impSay(r.msg, r.cls || 'ok');
+          }, function(err){ impSay('导入 ' + f.name + ' 失败：' + ((err && err.message) || err), 'err'); });
+        });
+      })(oszList[i]);
+    }
+    if (jobs.length) p = p.then(function(){ return processPlainJobs(jobs); });
+  }
+  if ($impBtn && $impFile){
+    $impBtn.addEventListener('click', function(){ if (S.mode === 'playing' || S.mode === 'paused') pause(); $impFile.click(); });
+    $impFile.addEventListener('change', function(){
+      var fs = $impFile.files; if (fs && fs.length) handleImportFiles(Array.prototype.slice.call(fs));
+      $impFile.value = '';
+    });
+  }
+
+  /* ===== v25：纯 JS 的 zip 读取 + deflate 解压（RFC 1951，puff 风格；不依赖服务器/外部库，file:// 可用） ===== */
+  var INF_LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  var INF_LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  var INF_DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  var INF_DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  function infHuff(lens, n){
+    var cnt = [], i, offs = [], pos = [], syms = new Array(n);
+    for (i = 0; i < 16; i++) cnt.push(0);
+    for (i = 0; i < n; i++) cnt[lens[i]]++;
+    cnt[0] = 0;
+    offs[0] = 0; offs[1] = 0;
+    for (i = 1; i < 15; i++) offs[i + 1] = offs[i] + cnt[i];   // offs[len] = 长度 < len 的码字总数
+    for (i = 0; i < 16; i++) pos.push(offs[i]);
+    for (i = 0; i < n; i++) if (lens[i]) syms[pos[lens[i]]++] = i;
+    return { cnt: cnt, syms: syms };
+  }
+  var INF_FIX = null;
+  function infFixed(){
+    if (INF_FIX) return INF_FIX;
+    var l = [], d = [], i;
+    for (i = 0; i < 288; i++) l.push(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
+    for (i = 0; i < 30; i++) d.push(5);
+    INF_FIX = { lit: infHuff(l, 288), dist: infHuff(d, 30) };
+    return INF_FIX;
+  }
+  function inflateRaw(src, outLen){
+    var sp = 0, bb = 0, bc = 0, op = 0;
+    var out = new Uint8Array(outLen > 0 ? outLen : 4096);
+    function grow(n){
+      if (op + n <= out.length) return;
+      var cap = out.length || 1024;
+      while (cap < op + n) cap *= 2;
+      var no = new Uint8Array(cap); no.set(out.subarray(0, op)); out = no;
+    }
+    function bits(n){
+      while (bc < n){ bb |= ((src[sp++] || 0) & 255) << bc; bc += 8; }
+      var v = bb & ((1 << n) - 1);
+      bb >>>= n; bc -= n;
+      return v;
+    }
+    function dec(h){
+      var code = 0, first = 0, idx = 0, len, c;
+      for (len = 1; len < 16; len++){
+        code |= bits(1);
+        c = h.cnt[len];
+        if (code - first < c) return h.syms[idx + (code - first)];
+        idx += c; first = (first + c) << 1; code <<= 1;
+      }
+      throw new Error('deflate 数据损坏');
+    }
+    var last, i, sym, len, ds, dist, k;
+    do {
+      last = bits(1);
+      var type = bits(2);
+      if (type === 0){
+        bb = 0; bc = 0;   // 丢掉当前字节里剩余的位，对齐到字节边界
+        var ln = (src[sp] | (src[sp + 1] << 8)) & 65535; sp += 4;
+        grow(ln);
+        for (i = 0; i < ln; i++) out[op++] = src[sp++];
+      } else if (type === 1 || type === 2){
+        var lit, dit;
+        if (type === 1){ var fx = infFixed(); lit = fx.lit; dit = fx.dist; }
+        else {
+          var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+          var ORD = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+          var cl = [], q;
+          for (q = 0; q < 19; q++) cl.push(0);
+          for (q = 0; q < hclen; q++) cl[ORD[q]] = bits(3);
+          var ch = infHuff(cl, 19), lens = [], need = hlit + hdist, prev = 0;
+          while (lens.length < need){
+            sym = dec(ch);
+            if (sym < 16){ lens.push(sym); prev = sym; }
+            else if (sym === 16){ var r16 = bits(2) + 3; while (r16--) lens.push(prev); }
+            else if (sym === 17){ var r17 = bits(3) + 3; while (r17--) lens.push(0); prev = 0; }
+            else { var r18 = bits(7) + 11; while (r18--) lens.push(0); prev = 0; }
+          }
+          lit = infHuff(lens.slice(0, hlit), hlit);
+          dit = infHuff(lens.slice(hlit, hlit + hdist), hdist);
+        }
+        for (;;){
+          sym = dec(lit);
+          if (sym < 256){ grow(1); out[op++] = sym; }
+          else if (sym === 256) break;
+          else {
+            sym -= 257;
+            if (sym >= 29) throw new Error('deflate 数据损坏');
+            len = INF_LB[sym] + bits(INF_LE[sym]);
+            ds = dec(dit);
+            if (ds >= 30) throw new Error('deflate 数据损坏');
+            dist = INF_DB[ds] + bits(INF_DE[ds]);
+            if (dist > op) throw new Error('deflate 距离越界');
+            grow(len);
+            for (k = 0; k < len; k++){ out[op] = out[op - dist]; op++; }
+          }
+        }
+      } else throw new Error('deflate 块类型无效');
+    } while (!last);
+    return op === out.length ? out : out.subarray(0, op);
+  }
+  // zip（含 zip64 目录/尺寸）：返回条目数组；文件名 UTF-8 解码
+  function zipRead(u8){
+    function u16(o){ return u8[o] | (u8[o + 1] << 8); }
+    function u32(o){ return (u8[o] | (u8[o + 1] << 8) | (u8[o + 2] << 16) | (u8[o + 3] << 24)) >>> 0; }
+    function u64(o){ return u32(o) + u32(o + 4) * 4294967296; }
+    var eocd = -1, lo = Math.max(0, u8.length - 65557), i;
+    for (i = u8.length - 22; i >= lo; i--){
+      if (u8[i] === 0x50 && u8[i + 1] === 0x4b && u8[i + 2] === 0x05 && u8[i + 3] === 0x06){ eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('不是 zip 格式');
+    var total = u16(eocd + 10), cdSize = u32(eocd + 12), cdOff = u32(eocd + 16);
+    if (cdOff === 0xffffffff || total === 0xffff || cdSize === 0xffffffff){
+      var loc = eocd - 20;
+      if (loc >= 0 && u32(loc) === 0x07064b50){
+        var z64 = u64(loc + 8);
+        total = u64(z64 + 32); cdSize = u64(z64 + 40); cdOff = u64(z64 + 48);
+      } else throw new Error('zip64 目录损坏');
+    }
+    var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null;
+    function nameAt(o, n){
+      if (dec){ try { return dec.decode(u8.subarray(o, o + n)); } catch (e){} }
+      var s = ''; for (var k = 0; k < n; k++) s += String.fromCharCode(u8[o + k]); return s;
+    }
+    var p = cdOff, out = [];
+    for (var c = 0; c < total; c++){
+      if (p + 46 > u8.length || u32(p) !== 0x02014b50) break;
+      var flag = u16(p + 8), method = u16(p + 10), csize = u32(p + 20), size = u32(p + 24);
+      var nl = u16(p + 28), el = u16(p + 30), cl = u16(p + 32), lho = u32(p + 42);
+      var name = nameAt(p + 46, nl);
+      var e = p + 46 + nl, ee = e + el;
+      while (e + 4 <= ee){
+        var id = u16(e), sz = u16(e + 2), q = e + 4;
+        if (id === 0x0001){
+          if (size === 0xffffffff && q + 8 <= ee){ size = u64(q); q += 8; }
+          if (csize === 0xffffffff && q + 8 <= ee){ csize = u64(q); q += 8; }
+          if (lho === 0xffffffff && q + 8 <= ee){ lho = u64(q); q += 8; }
+        }
+        e += 4 + sz;
+      }
+      out.push({ name: name, flag: flag, method: method, csize: csize, size: size, lho: lho });
+      p += 46 + nl + el + cl;
+    }
+    for (var k = 0; k < out.length; k++){
+      var o = out[k].lho;
+      if (o + 30 > u8.length || u32(o) !== 0x04034b50) throw new Error('zip 文件头损坏：' + out[k].name);
+      out[k].dataOff = o + 30 + u16(o + 26) + u16(o + 28);
+    }
+    return out;
+  }
+  function zipEntryBytes(u8, ent){
+    if (ent.flag & 1) throw new Error('加密的 zip 不支持：' + ent.name);
+    var raw = u8.subarray(ent.dataOff, ent.dataOff + ent.csize);
+    if (ent.method === 0) return raw;
+    if (ent.method === 8) return inflateRaw(raw, ent.size);
+    throw new Error('不支持的压缩方式 ' + ent.method + '：' + ent.name);
+  }
+
+  /* ===== v25：浏览器端 .osz/.osk/.zip 导入（解压 → 解析 → 音频/背景 Blob → 存 IndexedDB，刷新还在） ===== */
+  var IMPDB_NAME = 'dfjk-packs', IMPDB_STORE = 'packs', impDbP = null, impDbBad = false;
+  var impOsz = {};   // 浏览器导入的谱包：key → { rec, urls, group, ids, memOnly }
+  function idbOpen(){
+    if (impDbP) return impDbP;
+    impDbP = new Promise(function(res, rej){
+      if (!window.indexedDB){ impDbBad = true; return rej(new Error('浏览器不支持 IndexedDB')); }
+      var r;
+      try { r = indexedDB.open(IMPDB_NAME, 1); } catch (e){ impDbBad = true; return rej(e); }
+      r.onupgradeneeded = function(){ var db = r.result; if (!db.objectStoreNames.contains(IMPDB_STORE)) db.createObjectStore(IMPDB_STORE, { keyPath: 'id' }); };
+      r.onsuccess = function(){ res(r.result); };
+      r.onerror = function(){ impDbBad = true; rej(r.error || new Error('IndexedDB 打不开')); };
+      r.onblocked = function(){ impDbBad = true; rej(new Error('IndexedDB 被占用')); };
+    });
+    return impDbP;
+  }
+  function idbDo(mode, fn){
+    return idbOpen().then(function(db){
+      return new Promise(function(res, rej){
+        var tx, req;
+        try { tx = db.transaction(IMPDB_STORE, mode); req = fn(tx.objectStore(IMPDB_STORE)); } catch (e){ return rej(e); }
+        tx.oncomplete = function(){ res(req ? req.result : undefined); };
+        tx.onerror = function(){ rej(tx.error || new Error('IndexedDB 出错')); };
+        tx.onabort = function(){ rej(tx.error || new Error('IndexedDB 中止')); };
+      });
+    });
+  }
+  function idbList(){ return idbDo('readonly', function(st){ return st.getAll(); }).then(function(a){ return a || []; }); }
+  function idbPut(p){ return idbDo('readwrite', function(st){ return st.put(p); }); }
+  function idbDel(id){ return idbDo('readwrite', function(st){ return st.delete(id); }); }
+  function mimeOf(name){
+    var m = String(name).toLowerCase().match(/\.([a-z0-9]+)$/), e = m ? m[1] : '';
+    return ({ mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4', flac: 'audio/flac',
+      jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' })[e] || 'application/octet-stream';
+  }
+  function readAsBuf(file){
+    if (file.arrayBuffer) return file.arrayBuffer();
+    return new Promise(function(res, rej){ var r = new FileReader(); r.onload = function(){ res(r.result); }; r.onerror = function(){ rej(r.error || new Error('读取失败')); }; r.readAsArrayBuffer(file); });
+  }
+  function normName(s){ return String(s == null ? '' : s).replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase(); }
+  function baseName(s){ var a = normName(s).split('/'); return a[a.length - 1]; }
+  function findEntry(entries, want){
+    want = normName(want); if (!want) return null;
+    var base = baseName(want), i;
+    for (i = 0; i < entries.length; i++) if (normName(entries[i].name) === want) return entries[i];
+    for (i = 0; i < entries.length; i++) if (baseName(entries[i].name) === base) return entries[i];
+    var nb = base.replace(/\.[a-z0-9]+$/, '');
+    for (i = 0; i < entries.length; i++) if (baseName(entries[i].name).replace(/\.[a-z0-9]+$/, '') === nb) return entries[i];
+    return null;
+  }
+  function newPackId(){
+    var s = 'osz' + Date.now().toString(36), cs = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    for (var i = 0; i < 3; i++) s += cs.charAt(Math.floor(Math.random() * cs.length));
+    return s;
+  }
+  function updSetOwner(rec, key){
+    var sids = rec.setIds || {};
+    for (var s in sids) if (sids.hasOwnProperty(s)){
+      if (impSetOwner[s] && impSetOwner[s].browser === false) continue;   // v25b：maps/ 本地已有同 id 时以本地为准（先 loadLocalPacks 后 loadBrowserPacks 也不会被覆盖）
+      impSetOwner[s] = { key: key, name: rec.name || rec.file || key, browser: true };
+    }
+  }
+  function dropSetOwner(rec){
+    var sids = rec.setIds || {};
+    for (var s in sids) if (sids.hasOwnProperty(s) && impSetOwner[s] && impSetOwner[s].key === rec.id) delete impSetOwner[s];
+  }
+
+  // 把一条 IndexedDB 记录注册成折叠栏里的「浏览器导入」分组
+  function registerBrowserPack(rec, silent){
+    var key = rec.id;
+    if (!key || impOsz[key]) return null;
+    var files = rec.files || {}, urls = {}, k;
+    for (k in files){
+      if (!files.hasOwnProperty(k)) continue;
+      try { urls[k] = URL.createObjectURL(files[k] instanceof Blob ? files[k] : new Blob([files[k]])); } catch (e){}
+    }
+    var charts = rec.charts || [], rows = [];
+    for (var c = 0; c < charts.length; c++) rows.push({ i: c, ch: charts[c] || {} });
+    rows.sort(function(a, b){ return impCmp(a.ch, b.ch); });
+    var g = foldGroup(key, rec.name || rec.file || key);
+    var head = g.querySelector('.fold-pack');
+    if (head){
+      var badge = document.createElement('span'); badge.className = 'gf-src'; badge.textContent = '浏览器';
+      var del = document.createElement('button'); del.type = 'button'; del.className = 'gf-del'; del.setAttribute('data-del', key);
+      del.title = '删除这个导入的谱包（存在浏览器里）'; del.textContent = '✕';
+      head.appendChild(badge); head.appendChild(del);
+    }
+    var ids = [], added = 0, hasAudio = false, hasBg = false, ch, id, cc, f;
+    for (k = 0; k < rows.length; k++){
+      ch = rows[k].ch; id = 'imp-' + key + '-' + rows[k].i;
+      if (DIFFS[id]) continue;
+      cc = {};
+      for (f in ch) if (ch.hasOwnProperty(f)) cc[f] = ch[f];
+      if (ch.audioPath && urls[ch.audioPath]){ cc.audioUrl = urls[ch.audioPath]; hasAudio = true; }
+      if (ch.bgPath && urls[ch.bgPath]){ cc.bgUrl = urls[ch.bgPath]; hasBg = true; }
+      if (registerImported(id, cc, null, silent, g)){ added++; ids.push(id); }
+    }
+    if (!added){ if (g.parentNode === $foldList) $foldList.removeChild(g); delete foldGroups[key]; for (k in urls) try { URL.revokeObjectURL(urls[k]); } catch (e){} return null; }
+    impOsz[key] = { rec: rec, urls: urls, group: g, ids: ids };
+    updSetOwner(rec, key);
+    updFold();
+    return { key: key, ids: ids, added: added, name: rec.name || rec.file || key, audio: hasAudio, bg: hasBg };
+  }
+
+  function removeBrowserPack(key, quiet){
+    var e = impOsz[key]; if (!e) return Promise.resolve();
+    var wasCur = e.ids.indexOf(S.diff) >= 0, u, i;
+    if (wasCur && DIFFS['dan']) setDiff('dan');
+    for (i = 0; i < e.ids.length; i++) delete DIFFS[e.ids[i]];
+    for (u in e.urls) if (e.urls.hasOwnProperty(u)){ try { URL.revokeObjectURL(e.urls[u]); } catch (err){} }
+    if (e.group && e.group.parentNode === $foldList) $foldList.removeChild(e.group);
+    delete foldGroups[key]; delete impOsz[key];
+    dropSetOwner(e.rec);
+    updFold(); updFoldCur();
+    if (!quiet) impSay('已删除「' + (e.rec.name || e.rec.file || key) + '」', 'ok');
+    return idbDel(key).catch(function(){});
+  }
+
+  // 点 ✕ 两下才删（第一下变成「确认删除?」，3.5 秒内不点第二下就复原）
+  function armDeletePack(btn){
+    var key = btn.getAttribute('data-del');
+    if (btn.getAttribute('data-armed') === '1'){
+      btn.removeAttribute('data-armed'); btn.classList.remove('armed');
+      removeBrowserPack(key, false);
+      return;
+    }
+    btn.setAttribute('data-armed', '1'); btn.classList.add('armed'); btn.textContent = '确认删除?';
+    setTimeout(function(){
+      if (btn.getAttribute('data-armed') === '1' && btn.parentNode){ btn.removeAttribute('data-armed'); btn.classList.remove('armed'); btn.textContent = '✕'; }
+    }, 3500);
+  }
+
+  // 一个 .osz/.osk/.zip 文件 → 解析 → 存 IndexedDB → 注册分组
+  function importOszFile(file){
+    var fname = file.name || 'pack.osz';
+    impSay('解压 ' + fname + ' 中…（大包要几秒）', '');
+    return readAsBuf(file).then(function(ab){
+      var u8 = new Uint8Array(ab), entries, i;
+      try { entries = zipRead(u8); } catch (e){ throw new Error('不是有效的 .osz/.zip（' + (e.message || e) + '）'); }
+      var osus = [];
+      for (i = 0; i < entries.length; i++){
+        var en = entries[i].name;
+        if (!/\.osu$/i.test(en)) continue;
+        if (en.indexOf('__MACOSX') >= 0 || /(^|\/)\._/.test(en)) continue;
+        osus.push(entries[i]);
+      }
+      if (!osus.length) throw new Error('包里没有 .osu 谱面文件');
+      var td = null;
+      try { td = new TextDecoder('utf-8'); } catch (e){}
+      var charts = [];
+      for (i = 0; i < osus.length; i++){
+        try {
+          var bytes = zipEntryBytes(u8, osus[i]), txt;
+          if (td) txt = td.decode(bytes);
+          else { txt = ''; for (var q = 0; q < bytes.length; q++) txt += String.fromCharCode(bytes[q]); }
+          var ch = parseOsuText(txt);
+          if (ch.hitObjects && ch.hitObjects.length) charts.push(ch);
+        } catch (err){ /* 单个 .osu 坏了就跳过，不拖垮整包 */ }
+      }
+      if (!charts.length) throw new Error('包里的 .osu 都没有可玩的音符');
+      charts.sort(impCmp);
+      var title = charts[0].title || fname.replace(/\.(osz|osk|zip)$/i, '');
+      // 同一个曲包（按 BeatmapSetID）：maps/ 里已有 → 不重复；浏览器里已有 → 用新的替换旧的
+      var sids = {}, sid, replaced = null;
+      for (i = 0; i < charts.length; i++){ sid = charts[i].beatmapSetId; if (sid) sids[String(sid)] = 1; }
+      for (sid in sids) if (sids.hasOwnProperty(sid) && impSetOwner[sid]){
+        var ow = impSetOwner[sid];
+        if (!ow.browser) return { skipped: true, cls: 'ok', msg: '「' + ow.name + '」已经在 maps/ 里了（' + ow.key + '），不用重复导入' };
+        replaced = ow.key;
+      }
+      if (!replaced){ for (var kk in impOsz) if (impOsz.hasOwnProperty(kk) && impOsz[kk].rec.name === title) replaced = kk; }
+      // 抽配乐 + 背景（[General] AudioFilename / [Events] 背景图），同一文件多张谱共用一份
+      var files = {}, byKey = {}, picked;
+      function pick(want){
+        var ent = findEntry(entries, want);
+        if (!ent || /\.(osu|osb)$/i.test(ent.name)) return null;
+        if (!byKey[normName(ent.name)]){
+          var b = zipEntryBytes(u8, ent);
+          byKey[normName(ent.name)] = new Blob([b], { type: mimeOf(ent.name) });
+          files[ent.name] = byKey[normName(ent.name)];
+        }
+        return ent.name;
+      }
+      for (i = 0; i < charts.length; i++){
+        var c2 = charts[i];
+        c2.audioPath = (c2.general && c2.general.audioFilename) ? pick(c2.general.audioFilename) : null;
+        c2.bgPath = c2.background ? pick(c2.background) : null;
+      }
+      var rec = { id: newPackId(), kind: 'osz', name: title, file: fname, addedAt: Date.now(), charts: charts, files: files, setIds: sids };
+      var chain = Promise.resolve();
+      if (replaced) chain = chain.then(function(){ return removeBrowserPack(replaced, true); });
+      return chain.then(function(){
+        return idbPut(rec).then(function(){ return true; }, function(){ return false; });
+      }).then(function(saved){
+        var r = registerBrowserPack(rec, true);
+        if (!r) throw new Error('谱面太复杂，没有可注册的档（音符超过 ' + IMP_MAX_NOTES + '）');
+        if (!saved) r.memOnly = true;
+        updFold();
+        var txt2 = (replaced ? '已更新' : '已导入') + '「' + r.name + '」：' + r.added + ' 档'
+          + (r.audio ? ' · 带配乐' : ' · 无配乐→节拍鼓点') + (r.bg ? ' · 带背景' : '')
+          + (r.memOnly ? '（浏览器存储不可用：刷新会丢）' : ' · 存在浏览器里，刷新还在');
+        impSay(txt2, 'ok');
+        if (r.ids.length) setDiff(r.ids[0]);
+        return { ok: true, key: r.key };
+      });
+    });
+  }
+
+  function loadBrowserPacks(){
+    return idbList().then(function(list){
+      list.sort(function(a, b){ return (a.addedAt || 0) - (b.addedAt || 0); });
+      var n = 0, packs = 0, purged = 0;
+      // v27：一次性清掉已从曲包删掉的「Dan ~ REFORM ~ 2nd Pack」「Risoku」浏览器导入副本（只清一次，之后再手动导入不受影响）
+      if (lsGet('dfjk.purge27', '') !== '1'){
+        var keep = [];
+        for (var pi = 0; pi < list.length; pi++){
+          var pr = list[pi] || {}, pn = String(pr.name || pr.file || ''), hit = false, ps;
+          if (/risoku|reform|epsilon/i.test(pn)) hit = true;
+          if (pr.setIds) for (ps in pr.setIds) if (pr.setIds.hasOwnProperty(ps) && (String(ps) === '2616511' || String(ps) === '1079998')) hit = true;
+          if (hit){ purged++; try { idbDel(pr.id).catch(function(){}); } catch (e){} } else keep.push(pr);
+        }
+        list = keep;
+        lsSet('dfjk.purge27', '1');
+      }
+      for (var i = 0; i < list.length; i++){
+        var r = registerBrowserPack(list[i], true);
+        if (r){ n += r.added; packs++; }
+      }
+      if (n) impSay('已载入 ' + packs + ' 个浏览器导入谱包（' + n + ' 档）· 刷新后仍在', 'ok');
+      else if (purged) impSay('已清理 ' + purged + ' 个已从曲包移除的浏览器导入副本', 'ok');
+      return n;
+    }).catch(function(err){
+      impDbBad = true;
+      if (!impOsz || !Object.keys(impOsz).length) impSay('浏览器存储不可用（' + ((err && err.message) || err) + '）：谱包刷新后会丢，.osz 仍可临时导入', 'err');
+      return 0;
+    });
+  }
+
+  /* ===== 存档 ===== */
+  function bestKey(d){ return d === 'easy' ? 'dfjk.best' : 'dfjk.best.' + d; }
+  function getBest(){ try { return parseInt(lsGet(bestKey(S.diff), '0') || '0', 10) || 0; } catch (e) { return 0; } }
+  function setBest(v){ lsSet(bestKey(S.diff), v); }
+
+  /* ===== 状态 ===== */
+  var S = {
+    diff: 'dan',
+    mode: 'idle', notes: [], endT: 0, idx: 0, total: 0, lastT: 0,
+    score: 0, combo: 0, maxCombo: 0, perfect: 0, good: 0, miss: 0,
+    t0: 0, pauseAt: 0, pausedTotal: 0, raf: 0,
+    flash: [0, 0, 0, 0], down: [false, false, false, false], holding: [null, null, null, null],
+    judgText: '', judgColor: '#9aa0b5', judgAt: -9999,
+    speed: 1.15, perfWin: 45, goodWin: 95, mul: 1,
+    ev: [], musIdx: 0, pausedOnce: false,
+    ext: false, extStarted: false, fellBack: false, loadSeq: 0,
+    autoHold: [null, null, null, null]
+  };
+  var MULS = [1, 1.5, 2, 2.5, 3];
+
+  var $score = document.getElementById('score');
+  var $combo = document.getElementById('combo');
+  var $best = document.getElementById('best');
+  var $ov = document.getElementById('ov');
+  var $ovTitle = document.getElementById('ovTitle');
+  var $ovText = document.getElementById('ovText');
+  var $ovBtn = document.getElementById('ovBtn');
+  var $diffTag = document.getElementById('diffTag');
+  var $diffs = document.getElementById('diffs');
+  var $speedBtn = document.getElementById('speedBtn');
+  var $musicChk = document.getElementById('musicChk');
+  var $volRange = document.getElementById('volRange');
+  var $volVal = document.getElementById('volVal');
+  var $hitChk = document.getElementById('hitChk');
+  var $hitVolRange = document.getElementById('hitVolRange');
+  var $hitVolVal = document.getElementById('hitVolVal');
+  var $hitType = document.getElementById('hitType');
+  var $autoChk = document.getElementById('autoChk');
+  var $autoLbl = document.getElementById('autoLbl');
+  var $offRange = document.getElementById('offRange'), $offVal = document.getElementById('offVal'), $offReset = document.getElementById('offReset'), $latHint = document.getElementById('latHint');
+
+  function D(){ return DIFFS[S.diff]; }
+  function updateHud(){
+    $score.textContent = S.score;
+    $combo.textContent = S.combo;
+    $best.textContent = getBest();
+    $diffTag.textContent = D().tag || (D().name + ' · ' + D().bpm);
+  }
+  function updSpeedBtn(){ $speedBtn.textContent = '流速 ' + S.mul + 'x'; }
+
+  // v28：延迟偏移——范围 ±300ms、5ms 步进，改完立刻生效（下一帧 now() 就带上新偏移），存 localStorage 刷新保留
+  var OFF_MIN = -300, OFF_MAX = 300, offToastTxt = '', offToastAt = -99999;
+  function offText(v){ return (v > 0 ? '+' : '') + v + ' ms'; }
+  function setOffset(v, quiet){
+    v = Math.round(v);
+    if (isNaN(v)) v = 0;
+    if (v < OFF_MIN) v = OFF_MIN;
+    if (v > OFF_MAX) v = OFF_MAX;
+    SET.offset = v;
+    lsSet('dfjk.offset', v);
+    if ($offRange) $offRange.value = v;
+    if ($offVal) $offVal.textContent = offText(v);
+    if (!quiet){ offToastTxt = '延迟 ' + offText(v); offToastAt = performance.now(); }
+  }
+
+  function rawClock(){
+    if (AC && AC.currentTime !== undefined) return AC.currentTime * 1000;
+    return performance.now();
+  }
+  // v33：音频输出延迟（毫秒）——AC.currentTime 走到哪儿不等于耳朵同时听到哪儿：声音到扬声器/耳机还要过 outputLatency
+  //   （有线一般 10–40ms，蓝牙 150–300ms）。判定时钟必须减掉它，才对得上玩家听到的节拍（否则整体偏晚 → late 显严、early 显松）
+  var latMs = 0;
+  function measureLatMs(){
+    if (!AC) return 0;
+    var L = 0;
+    try {
+      if (typeof AC.outputLatency === 'number' && isFinite(AC.outputLatency) && AC.outputLatency > 0) L = AC.outputLatency;
+      if (typeof AC.baseLatency === 'number' && isFinite(AC.baseLatency) && AC.baseLatency > L) L = AC.baseLatency;
+    } catch (e) {}
+    L = L * 1000;
+    if (!(L > 0)) return 0;
+    if (L > 400) L = 400;
+    return Math.round(L * 10) / 10;
+  }
+  // v28：nowU() = 真实游戏时钟（跟着音乐时间线走：AC.currentTime / performance.now）；now() = nowU() + 延迟偏移
+  //   延迟偏移只改音符/判定用的时钟，合成配乐调度、外部 mp3 对轨、打击音都用 nowU()，所以调偏移＝把音乐相对画面推后/拉前
+  // v33：nowU() 再减 latMs，让判定时钟对上「耳朵听到的声音」；外部配乐排程起点 when = t0 - audioOffset 不用改——
+  //   排程和判定同时平移 latMs，声音在 when + latMs 被听到时时钟 u 恰好 = -audioOffset
+  function nowU(){ return rawClock() - latMs - S.t0 - S.pausedTotal; }
+  function now(){ return nowU() + SET.offset; }
+
+  /* v21：打击音——每击中一颗按 SET.hitType 响一记短促合成音（kick 底鼓 / snare 军鼓 / hat 擦片，Web Audio 合成，三档通用，音量走 hitBus） */
+  function hitKick(){
+    if (!AC || !hitBus || !SET.hitOn) return;
+    try {
+      var w = AC.currentTime + 0.002;
+      var o = AC.createOscillator(), g = AC.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(185, w);
+      o.frequency.exponentialRampToValueAtTime(68, w + 0.06);
+      g.gain.setValueAtTime(0.0001, w);
+      g.gain.linearRampToValueAtTime(1, w + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, w + 0.11);
+      o.connect(g); g.connect(hitBus);
+      o.start(w); o.stop(w + 0.13);
+      reg(o, w + 0.16);
+      var c = AC.createOscillator(), cg = AC.createGain();
+      c.type = 'triangle';
+      c.frequency.setValueAtTime(360, w);
+      c.frequency.exponentialRampToValueAtTime(120, w + 0.018);
+      cg.gain.setValueAtTime(0.4, w);
+      cg.gain.exponentialRampToValueAtTime(0.0001, w + 0.03);
+      c.connect(cg); cg.connect(hitBus);
+      c.start(w); c.stop(w + 0.04);
+      reg(c, w + 0.06);
+    } catch (e) {}
+  }
+
+  /* v22：军鼓——带通白噪 2100Hz 0.11s（噪峰 0.95）+ 三角鼓腔 220→160Hz 0.07s */
+  function hitSnare(){
+    if (!AC || !hitBus || !SET.hitOn) return;
+    try {
+      var w = AC.currentTime + 0.002;
+      var s = AC.createBufferSource(); s.buffer = noiseBuf;
+      var f = AC.createBiquadFilter(); f.type = 'bandpass';
+      f.frequency.setValueAtTime(2100, w); f.Q.value = 0.7;
+      var g = AC.createGain();
+      g.gain.setValueAtTime(0.0001, w);
+      g.gain.linearRampToValueAtTime(0.95, w + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, w + 0.11);
+      s.connect(f); f.connect(g); g.connect(hitBus);
+      s.start(w, Math.random() * 0.2); s.stop(w + 0.14);
+      reg(s, w + 0.18);
+      var o = AC.createOscillator(), g2 = AC.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(220, w);
+      o.frequency.exponentialRampToValueAtTime(160, w + 0.05);
+      g2.gain.setValueAtTime(0.0001, w);
+      g2.gain.linearRampToValueAtTime(0.6, w + 0.002);
+      g2.gain.exponentialRampToValueAtTime(0.0001, w + 0.07);
+      o.connect(g2); g2.connect(hitBus);
+      o.start(w); o.stop(w + 0.09);
+      reg(o, w + 0.12);
+    } catch (e) {}
+  }
+
+  /* v22：擦片——高通 6500Hz 白噪 + 9kHz 提亮，0.06s 衰减（闭嘴镲的脆响，峰值 0.42 防刺耳） */
+  function hitHat(){
+    if (!AC || !hitBus || !SET.hitOn) return;
+    try {
+      var w = AC.currentTime + 0.002;
+      var s = AC.createBufferSource(); s.buffer = noiseBuf;
+      var hp = AC.createBiquadFilter(); hp.type = 'highpass';
+      hp.frequency.setValueAtTime(6500, w);
+      var pk = AC.createBiquadFilter(); pk.type = 'peaking';
+      pk.frequency.setValueAtTime(9000, w); pk.Q.value = 1.1; pk.gain.value = 7;
+      var g = AC.createGain();
+      g.gain.setValueAtTime(0.0001, w);
+      g.gain.linearRampToValueAtTime(0.42, w + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, w + 0.06);
+      s.connect(hp); hp.connect(pk); pk.connect(g); g.connect(hitBus);
+      s.start(w, Math.random() * 0.2); s.stop(w + 0.12);
+      reg(s, w + 0.15);
+    } catch (e) {}
+  }
+
+  function hitSound(){
+    if (SET.hitType === 'snare') return hitSnare();
+    if (SET.hitType === 'hat') return hitHat();
+    return hitKick();
+  }
+
+  function showOverlay(title, text, btn){
+    $ovTitle.textContent = title;
+    $ovText.innerHTML = text;
+    $ovBtn.textContent = btn;
+    $ov.hidden = false;
+  }
+
+  function start(){
+    var d = D();
+    ensureAudio();
+    stopAllSound();
+    if (AC){ try { if (AC.state === 'suspended') AC.resume(); } catch (e) {} }
+    S.pausedOnce = false;
+    S.pausedTotal = 0;
+    var built = d.buildChart();
+    S.speed = d.speed * S.mul; S.perfWin = d.perfect; S.goodWin = d.good;
+    S.notes = built.notes;
+    S.endT = built.endT;
+    S.total = S.notes.length;
+    S.lastT = S.notes.length ? S.notes[S.notes.length - 1].t : 0;
+    S.idx = 0; S.score = 0; S.combo = 0; S.maxCombo = 0;
+    S.perfect = 0; S.good = 0; S.miss = 0;
+    S.flash = [0, 0, 0, 0]; S.down = [false, false, false, false]; S.holding = [null, null, null, null];
+    S.judgText = ''; S.judgAt = -9999;
+    S.autoHold = [null, null, null, null];
+    S.ext = false; S.extStarted = false; S.fellBack = false;
+    S.autoRun = !!SET.auto;
+    if (d.external){
+      var srcE = d.audioFile || EXT_SRC;
+      if (EXT.bufOk[srcE]){
+        S.ext = true; EXT.bufPending = true;      // v32：整首已解码 → 等 S.t0 定好再排程（就在下面 S.t0=… 之后立刻起播）
+      } else if (!EXT.bufFail[srcE]){
+        // v32：还在下载/解码 → 先不进游戏，等它解完再 start()，别让音乐和时钟抢跑
+        S.mode = 'loading'; S.loadSeq++; var seqE = S.loadSeq;
+        if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
+        showOverlay('配乐加载中…', '<b>' + escHtml(d.label || d.name) + '</b><br>第一次要先整首解码（就几秒），之后秒开', '');
+        $ovBtn.hidden = true;
+        extPreload(srcE, function(ok){
+          if (S.mode !== 'loading' || S.loadSeq !== seqE) return;
+          $ovBtn.hidden = false;
+          start();
+        });
+        return;
+      } else {
+        var el0 = extAudio(srcE);
+        if (el0){
+          try { el0.pause(); el0.currentTime = 0; } catch (e) {}
+          el0.volume = Math.max(0, Math.min(1, SET.vol * 0.9));
+          el0.muted = !SET.musicOn;
+          EXT.failed = false; EXT.kind = 'el'; S.ext = true;
+        } else {
+          S.fellBack = true;          // 这个音频源之前就加载失败 → 直接走合成/节拍兜底
+        }
+      }
+    }
+    S.ev = (d.external && S.ext) ? [] : d.buildMusic();
+    S.musIdx = 0;
+    latMs = measureLatMs();          // v33：起跑时锁存输出延迟（播放中不来回变，免得判定时钟抖）
+    if ($latHint) $latHint.textContent = latMs ? ('已补偿输出延迟 ' + Math.round(latMs) + 'ms') : '';
+    S.t0 = rawClock() + 300;
+    if (EXT.bufPending){ EXT.bufPending = false; S.ext = extBufStart(); S.extStarted = S.ext; }   // v32
+    S.mode = 'playing';
+    $ov.hidden = true;
+    updateHud();
+    if (S.raf) cancelAnimationFrame(S.raf);
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  function pause(){
+    if (S.mode !== 'playing') return;
+    S.mode = 'paused';
+    S.pausedOnce = true;
+    S.pauseAt = performance.now();
+    if (AC && AC.state === 'running'){ try { AC.suspend(); } catch (e) {} }
+    if (S.ext && EXT.kind === 'el') extStop(false);   // v32：buffer 源跟着 AC.suspend 一起停，不销毁，resume 接着播
+    if (S.raf) cancelAnimationFrame(S.raf);
+    S.raf = 0;
+    showOverlay('已暂停', '按 Esc 或点下面按钮继续', '继续');
+  }
+  function resume(){
+    if (S.mode !== 'paused') return;
+    if (AC){ try { AC.resume(); } catch (e) {} }
+    else S.pausedTotal += performance.now() - S.pauseAt;
+    if (AC){ var lm2 = measureLatMs(); if (Math.abs(lm2 - latMs) > 2){ S.t0 -= (lm2 - latMs); latMs = lm2; } }   // v33：暂停期间换了输出设备/延迟变了 → 跟上（t0 同步挪，时钟连续）
+    if (S.ext && EXT.kind === 'el') extPlay();
+    S.mode = 'playing';
+    $ov.hidden = true;
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  function end(){
+    S.mode = 'ended';
+    stopAllSound();
+    if (S.raf) cancelAnimationFrame(S.raf);
+    S.raf = 0;
+    var acc = S.total ? Math.round((S.perfect + S.good * 0.6) / S.total * 1000) / 10 : 0;
+    var demo = !!(S.autoRun || SET.auto);   // v21：自动演示照常出结算，但不刷最高分
+    if (!demo && S.score > getBest()) setBest(S.score);
+    updateHud();
+    var rank = acc >= 98 ? 'SS' : acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : acc >= 50 ? 'C' : 'D';
+    showOverlay((demo ? '自动演示 · ' : '') + D().name + ' · 打完了！', '得分 <b>' + S.score + '</b> · 评级 <b>' + rank + '</b> · 准确率 <b>' + acc + '%</b><br>' +
+      'Perfect ' + S.perfect + ' · Good ' + S.good + ' · Miss ' + S.miss + ' · 最大连击 ' + S.maxCombo + '<br>' +
+      (demo ? '自动演示 · 不计入最高分' : '最高分 ' + getBest()), '再来一次');
+  }
+
+  // v23：暗色主题 = 炼狱或任何带背景图的导入档
+  function isDark(){ var d = D(); return !!(d && (d.id === 'hell' || d.dark || d.bgFile)); }
+  var $bg = document.getElementById('bg');
+  function applyTheme(){
+    var dark = isDark();
+    if (document.body && document.body.classList) document.body.classList.toggle('hell', dark);
+    if ($bg){
+      var bf = D() && D().bgFile;
+      $bg.style.backgroundImage = dark ? ('url("' + String(bf || 'X-Epsilon.jpg').replace(/"/g, '%22') + '")') : '';
+    }
+  }
+
+  function idle(text){
+    S.mode = 'idle';
+    stopAllSound();
+    if (S.ext || EXT.el || EXT.node){ extStop(true); S.ext = false; S.extStarted = false; }
+    $ovBtn.hidden = false;
+    applyTheme();
+    if (S.raf) cancelAnimationFrame(S.raf);
+    S.raf = 0;
+    S.notes = []; S.idx = 0; S.total = 0; S.holding = [null, null, null, null]; S.autoHold = [null, null, null, null];
+    S.score = 0; S.combo = 0; S.maxCombo = 0; S.perfect = 0; S.good = 0; S.miss = 0;
+    updateHud();
+    drawIdle();
+    showOverlay(D().label, text || D().descHtml, '开始');
+  }
+
+  function press(lane){
+    if (S.mode !== 'playing') return null;
+    S.flash[lane] = 1;
+    var t = now();
+    var hit = null, bestD = 1e9;
+    for (var i = S.idx; i < S.notes.length; i++){
+      var n = S.notes[i];
+      if (n.t - t > S.goodWin) break;
+      if (n.lane === lane && !n.judged && !n.tail){
+        var dd = Math.abs(t - n.t);
+        if (dd < bestD){ bestD = dd; hit = n; } // 判定窗内取离得最近的未判音符（密谱防连吃）
+      }
+    }
+    if (!hit) return null;
+    var ad = Math.abs(t - hit.t);
+    if (ad <= S.perfWin){
+      hit.res = 'perfect'; hit.judged = true; S.perfect++;
+      S.combo++;
+      S.score += Math.round(300 * (1 + Math.min(S.combo - 1, 50) * 0.02));
+      S.judgText = 'Perfect'; S.judgColor = '#3a7dff'; S.judgAt = t;
+    } else if (ad <= S.goodWin){
+      hit.res = 'good'; hit.judged = true; S.good++;
+      S.combo++;
+      S.score += Math.round(120 * (1 + Math.min(S.combo - 1, 50) * 0.02));
+      S.judgText = 'Good'; S.judgColor = '#22b07d'; S.judgAt = t;
+    } else return null;
+    hitSound();
+    if (hit.hold > 0){ hit.holding = true; hit.holdAt = t; S.holding[lane] = hit; }
+    if (S.combo > S.maxCombo) S.maxCombo = S.combo;
+    updateHud();
+    return hit;
+  }
+
+  // 长条尾判（Simple）：头打中后按住到尾巴
+  function resolveTail(hd, res, t){
+    var tl = hd.tl;
+    if (!tl || tl.judged) return;
+    tl.res = res; tl.judged = true; hd.holding = false;
+    if (S.holding[hd.lane] === hd) S.holding[hd.lane] = null;
+    if (res === 'perfect'){
+      S.perfect++; S.combo++;
+      S.score += Math.round(300 * (1 + Math.min(S.combo - 1, 50) * 0.02));
+      S.judgText = 'Perfect'; S.judgColor = '#3a7dff'; S.judgAt = t;
+    } else if (res === 'good'){
+      S.good++; S.combo++;
+      S.score += Math.round(120 * (1 + Math.min(S.combo - 1, 50) * 0.02));
+      S.judgText = 'Good'; S.judgColor = '#22b07d'; S.judgAt = t;
+    } else {
+      S.miss++; S.combo = 0;
+      S.judgText = 'Miss'; S.judgColor = '#9aa0b5'; S.judgAt = t;
+    }
+    if (S.combo > S.maxCombo) S.maxCombo = S.combo;
+    updateHud();
+  }
+  // 松手：在尾判窗口内 → Perfect / Good；提前松 → 尾判 Miss（长条断了）
+  function releaseHold(lane, t){
+    var hd = S.holding[lane];
+    if (!hd) return;
+    var tl = hd.tl;
+    if (!tl || tl.judged){ hd.holding = false; S.holding[lane] = null; return; }
+    if (t >= tl.t - S.goodWin) resolveTail(hd, t >= tl.t - S.perfWin ? 'perfect' : 'good', t);
+    else resolveTail(hd, 'miss', t);
+  }
+
+  function rrect(x, y, w, h, r){
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawLanesBase(){
+    ctx.clearRect(0, 0, W, H);
+    var hell = isDark();   // 炼狱/带背景的导入档：轨道半透明，让背景图透上来
+    for (var i = 0; i < N; i++){
+      ctx.fillStyle = hell ? (i % 2 ? 'rgba(8,4,20,0.66)' : 'rgba(14,8,32,0.56)') : (i % 2 ? '#f2f4ff' : '#fbfbff');   // v26：0.42/0.34 → 0.66/0.56
+      ctx.fillRect(i * LW, 0, LW, H);
+      if (S.flash[i] > 0 || S.down[i]){
+        ctx.fillStyle = hell ? ('rgba(160,140,255,' + (0.26 + 0.34 * S.flash[i]) + ')') : ('rgba(91,108,255,' + (0.10 + 0.18 * S.flash[i]) + ')');
+        ctx.fillRect(i * LW, 0, LW, H);
+      }
+    }
+    ctx.strokeStyle = hell ? 'rgba(214,208,255,0.40)' : '#e3e6f7'; ctx.lineWidth = 1;   // v26：0.26 → 0.40
+    for (var j = 1; j < N; j++){
+      ctx.beginPath(); ctx.moveTo(j * LW, 0); ctx.lineTo(j * LW, H); ctx.stroke();
+    }
+    ctx.fillStyle = hell ? 'rgba(240,236,255,0.95)' : 'rgba(91,91,214,0.85)';
+    ctx.fillRect(0, HIT_Y - 2, W, 4);
+    ctx.fillStyle = hell ? 'rgba(150,130,255,0.36)' : 'rgba(91,108,255,0.05)';   // v26：0.18 → 0.36
+    ctx.fillRect(0, HIT_Y, W, 56);
+  }
+
+  function drawPads(){
+    for (var q = 0; q < N; q++){
+      var pad = S.flash[q] || S.down[q];
+      ctx.fillStyle = pad ? COLORS[q] : (isDark() ? 'rgba(255,255,255,0.30)' : '#e9ecfb');   // v26：0.16 → 0.30
+      rrect(q * LW + 14, HIT_Y + 58, LW - 28, 34, 10); ctx.fill();
+      ctx.fillStyle = pad ? '#fff' : (isDark() ? '#e9e7ff' : '#5a607a');
+      ctx.font = '600 16px -apple-system,"PingFang SC",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(KEYLABEL[q], q * LW + LW / 2, HIT_Y + 58 + 17);
+    }
+  }
+
+  function drawIdle(){
+    drawLanesBase();
+    drawPads();
+  }
+
+  // 长条身：yTail 是尾巴（上端，后到），yHead 是头（下端，先到）；active=正在按住
+  function drawHoldBody(lane, yTail, yHead, active){
+    var x = lane * LW + 16, w = LW - 32;
+    var top = Math.max(-14, yTail), bot = Math.min(H + 14, yHead);
+    if (bot - top < 1) return;
+    ctx.globalAlpha = active ? 0.88 : 0.68;   // v26：0.62/0.36 → 0.88/0.68
+    ctx.fillStyle = COLORS[lane];
+    rrect(x, top, w, bot - top, 9); ctx.fill();
+    if (yTail > -14 && yTail < H + 14){          // 尾巴帽（长条上端）
+      ctx.globalAlpha = active ? 1 : 0.92;   // v26：0.95/0.72 → 1/0.92
+      rrect(x, Math.max(-14, yTail - 7), w, 14, 6); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function draw(t){
+    drawLanesBase();
+    for (var k = 0; k < S.notes.length; k++){
+      var n = S.notes[k];
+      if (n.tail) continue;
+      if (n.judged && !(n.hold && n.holding)) continue;
+      var y = HIT_Y - (n.t - t) * S.speed;                 // 头在下（先到判定线）
+      var yTail = n.hold ? HIT_Y - (n.t + n.hold - t) * S.speed : y; // 尾在上（yTail <= y）
+      if (n.judged){                              // 正按住的长条：从判定线到尾巴那截
+        if (yTail < H + 14) drawHoldBody(n.lane, yTail, HIT_Y, true);
+        continue;
+      }
+      if (y < -40) continue;                      // 整条还在屏幕上方（头是最低点）
+      if (y > H + 40) break;
+      var x = n.lane * LW + 10, w = LW - 20;
+      if (n.hold) drawHoldBody(n.lane, yTail, y, false);
+      ctx.fillStyle = COLORS[n.lane];
+      rrect(x, y - NOTE_H / 2, w, NOTE_H, 9); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      rrect(x + 5, y - NOTE_H / 2 + 3, w - 10, 5, 3); ctx.fill();
+    }
+    drawPads();
+    if (S.combo >= 2){
+      ctx.fillStyle = isDark() ? 'rgba(255,255,255,0.94)' : 'rgba(43,47,58,0.85)';
+      ctx.font = '700 44px -apple-system,"PingFang SC",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(S.combo), W / 2, HIT_Y - 160);
+      ctx.font = '600 13px -apple-system,"PingFang SC",sans-serif';
+      ctx.fillStyle = isDark() ? 'rgba(214,212,245,0.9)' : 'rgba(107,114,128,0.9)';
+      ctx.fillText('COMBO', W / 2, HIT_Y - 124);
+    }
+    var age = t - S.judgAt;
+    if (S.judgText && age >= 0 && age < 520){
+      ctx.globalAlpha = Math.max(0, 1 - age / 520);
+      ctx.fillStyle = S.judgColor;
+      ctx.font = '700 26px -apple-system,"PingFang SC",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(S.judgText, W / 2, HIT_Y - 62);
+      ctx.globalAlpha = 1;
+    }
+    var prog = Math.max(0, Math.min(1, t / S.endT));
+    ctx.fillStyle = isDark() ? 'rgba(255,255,255,0.18)' : '#e3e6f7'; ctx.fillRect(0, 0, W, 4);
+    ctx.fillStyle = isDark() ? '#a78bff' : '#5b6cff'; ctx.fillRect(0, 0, W * prog, 4);
+    if ((SET.auto || S.autoRun) && S.mode === 'playing'){
+      ctx.fillStyle = isDark() ? 'rgba(200,190,255,0.92)' : 'rgba(34,176,125,0.92)';
+      ctx.font = '700 12px -apple-system,"PingFang SC",sans-serif';
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText('● 自动演示中', 10, 12);
+    }
+    // v28：正在播放时调延迟 → 画布顶上一行小提示（"延迟 +15 ms"），1.1s 淡出
+    if (offToastTxt){ var oage = performance.now() - offToastAt; if (oage < 1100){ ctx.globalAlpha = Math.min(1, Math.max(0.2, 1 - oage / 1100)); ctx.fillStyle = isDark() ? '#e6e0ff' : '#2b2f3a'; ctx.font = '700 15px -apple-system,"PingFang SC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(offToastTxt, W / 2, 12); ctx.globalAlpha = 1; } else offToastTxt = ''; }
+  }
+
+  /* v21：Autoplay——按谱面时间自动击打：单点/双押/三押/四押到点全按，长条一直按到尾巴，判完松手 */
+  function autoStep(t){
+    for (var l = 0; l < N; l++){
+      var hd = S.autoHold[l];
+      if (hd && (!hd.tl || hd.tl.judged || !hd.holding)){ S.autoHold[l] = null; hd = null; }
+      if (hd){ S.down[l] = true; continue; }                         // 长条：按住不放
+      if (S.down[l] && !S.holding[l]) S.down[l] = false;              // 单点/尾判完：松手
+    }
+    if (!SET.auto || S.mode !== 'playing') return;
+    for (var i = S.idx; i < S.notes.length; i++){
+      var n = S.notes[i];
+      if (n.t - t > 8) break;                                         // 还没到点（≤8ms 提前量，60fps 下误差 ~±10ms，稳落 Perfect 窗）
+      if (n.judged || n.tail) continue;
+      if (S.down[n.lane] || S.autoHold[n.lane]) continue;
+      S.down[n.lane] = true;
+      var hit = press(n.lane);
+      if (hit && hit.hold > 0) S.autoHold[n.lane] = hit;
+      else S.down[n.lane] = false;
+    }
+  }
+
+  function loop(){
+    if (S.mode !== 'playing') return;
+    var u = nowU();          // v28：音乐时间线时钟（偏移只作用于下面的 t）
+    var t = u + SET.offset;  // 音符/判定时钟 = 音乐时钟 + 延迟偏移
+    // 炼狱档：原曲 mp3 跟游戏时钟走（audioPosition = t + audioOffset）；漂移 >45ms 才纠一次（currentTime 本身有 ~20ms 量化，别频繁 seek）
+    if (S.ext && EXT.kind === 'buf'){
+      // v32：buffer 与时钟同在 AC 时间线上，理论漂移恒为 0，只记录一下（排程起点时算好了）
+      EXT.driftMs = (rawClock() - latMs - EXT.startCtx) - (u + (D().audioOffset || 0));   // v33：减 latMs 后 = 耳朵听到的位置 − 时钟期望位置，恒 0
+    } else if (S.ext && EXT.el && !EXT.failed){
+      var elA = EXT.el, want = (u + (D().audioOffset || 0)) / 1000;
+      if (!S.extStarted){
+        if (want >= -0.02){
+          S.extStarted = true;
+          try { elA.currentTime = Math.max(0, want); } catch (e) {}
+          extPlay();
+        }
+      } else if (elA.paused && (!elA.duration || elA.currentTime < elA.duration - 0.15)){
+        extPlay();
+      } else if (elA.readyState >= 3 && !elA.seeking){
+        // v32：原来只要差 >45ms 就 seek，seek 自身几十毫秒延迟 → 越纠越偏死循环；
+        //   现在只在差得离谱（>250ms）且距上次纠偏 >1.5s 时才拉一次（漏缓冲恢复也靠它）
+        var dms = (elA.currentTime - want) * 1000;
+        EXT.driftMs = -dms;
+        var nowP = performance.now();
+        if (dms > 250 || dms < -250){
+          // 差得离谱（漏缓冲/切后台回来）→ 才拉一次元素位置，带 1.5s 冷却
+          if (nowP - EXT.lastSeek > 1500){
+            EXT.lastSeek = nowP; EXT.seeks++;
+            var durA = elA.duration || 1e9;
+            try { elA.currentTime = Math.max(0, Math.min(want, durA - 0.05)); } catch (e) {}
+          }
+        } else if ((dms > 30 || dms < -30) && nowP - EXT.lastPull > 700){
+          // v32：几十毫秒的固定滞后是 play() 的启动延迟——不 seek 音频，改成把音符时钟挪过去（一次性），对齐后就不动了
+          EXT.lastPull = nowP; EXT.pulls++; S.t0 -= dms;
+        }
+      }
+    }
+    if (D().external && !S.fellBack && (!S.ext || EXT.failed)){
+      S.fellBack = true; S.ext = false; S.extStarted = false;
+      if (EXT.el){ try { EXT.el.pause(); } catch (e) {} }
+      S.ev = D().buildMusic(); S.musIdx = 0;   // 原曲放不了 → 退回合成配乐（已过的事件自动跳过）
+    }
+    if (AC) for (var ai = ACTIVE.length - 1; ai >= 0; ai--) if (ACTIVE[ai].at < AC.currentTime) ACTIVE.splice(ai, 1);
+    // 音乐事件前瞻调度：提前 260ms 排进 Web Audio 时间线
+    if (AC && AC.state === 'running'){
+      var ahead = u + 260;
+      while (S.musIdx < S.ev.length && S.ev[S.musIdx].t <= ahead){
+        var e = S.ev[S.musIdx++];
+        var when = (S.t0 + e.t) / 1000;
+        if (when > AC.currentTime - 0.005) playEvent(e, when);
+      }
+    }
+    autoStep(t);
+    for (var lz = 0; lz < N; lz++){       // 兜底：键已松但长条还挂着（暂停中松手等）
+      var hz = S.holding[lz];
+      if (hz && !S.down[lz]) releaseHold(lz, t);
+    }
+    for (var i = S.idx; i < S.notes.length; i++){
+      var n = S.notes[i];
+      if (n.judged) continue;
+      if (n.tail){                        // 长条尾：到点还按着 → Perfect；没按住 → Miss
+        if (t < n.t) break;
+        if (n.head && n.head.judged && n.head.res !== 'miss') resolveTail(n.head, S.down[n.lane] ? 'perfect' : 'miss', t);
+        else { n.res = 'miss'; n.judged = true; S.miss++; S.combo = 0; updateHud(); }
+        continue;
+      }
+      if (t - n.t > S.goodWin){
+        n.res = 'miss'; n.judged = true; S.miss++; S.combo = 0;
+        if (n.hold > 0){                  // 长条头没打中：整条断，尾巴一并记 Miss
+          if (n.tl && !n.tl.judged){ n.tl.judged = true; n.tl.res = 'miss'; S.miss++; }
+          n.holding = false;
+          if (S.holding[n.lane] === n) S.holding[n.lane] = null;
+        }
+        S.judgText = 'Miss'; S.judgColor = '#9aa0b5'; S.judgAt = t;
+        updateHud();
+      } else break;
+    }
+    while (S.idx < S.notes.length && S.notes[S.idx].judged) S.idx++;
+    for (var f = 0; f < N; f++) if (S.flash[f] > 0) S.flash[f] = Math.max(0, S.flash[f] - 0.06);
+    draw(t);
+    if (t > S.endT){ end(); return; }
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  document.addEventListener('keydown', function(e){
+    var k = (e.key || '').toLowerCase();
+    if (k === 'escape'){
+      if (S.mode === 'playing') pause(); else if (S.mode === 'paused') resume();
+      return;
+    }
+    if (k === ' ' || k === 'spacebar'){
+      e.preventDefault();
+      if (S.mode === 'idle' || S.mode === 'ended') start();
+      else if (S.mode === 'paused') resume();
+      return;
+    }
+    if (k === '[' || k === ']'){      // v28：播放中随时微调延迟偏移（每次 ±5ms）
+      e.preventDefault();
+      setOffset(SET.offset + (k === ']' ? 5 : -5));
+      return;
+    }
+    var lane = KEYS.indexOf(k);
+    if (lane < 0) return;
+    e.preventDefault();
+    if (e.repeat || SET.auto) return;      // 自动演示时不接收手动轨道键
+    S.down[lane] = true;
+    press(lane);
+  });
+  document.addEventListener('keyup', function(e){
+    var lane = KEYS.indexOf((e.key || '').toLowerCase());
+    if (lane >= 0 && !SET.auto){
+      S.down[lane] = false;
+      if (S.mode === 'playing' && S.holding[lane]) releaseHold(lane, now());
+    }
+  });
+
+  cv.addEventListener('pointerdown', function(e){
+    if (SET.auto) return;
+    var r = cv.getBoundingClientRect();
+    var x = (e.clientX - r.left) * (W / r.width);
+    var lane = Math.max(0, Math.min(N - 1, Math.floor(x / LW)));
+    S.down[lane] = true;
+    press(lane);
+  });
+  function pointerRelease(){ if (SET.auto) return; for (var i = 0; i < N; i++){ if (S.down[i]){ S.down[i] = false; if (S.mode === 'playing' && S.holding[i]) releaseHold(i, now()); } } }
+  cv.addEventListener('pointerup', pointerRelease);
+  cv.addEventListener('pointercancel', pointerRelease);
+
+  $ovBtn.addEventListener('click', function(){
+    if (S.mode === 'paused') resume(); else start();
+  });
+  document.getElementById('restart').addEventListener('click', start);
+  $speedBtn.addEventListener('click', function(){
+    var i = MULS.indexOf(S.mul);
+    S.mul = MULS[(i + 1) % MULS.length];
+    lsSet('dfjk.speedMul', S.mul);
+    S.speed = D().speed * S.mul;
+    updSpeedBtn();
+  });
+  $musicChk.addEventListener('change', function(){
+    SET.musicOn = $musicChk.checked;
+    lsSet('dfjk.music', SET.musicOn ? '1' : '0');
+    applyGain();
+  });
+  $volRange.addEventListener('input', function(){
+    SET.vol = parseInt($volRange.value, 10) / 100;
+    $volVal.textContent = $volRange.value + '%';
+    lsSet('dfjk.vol2', $volRange.value);
+    applyGain();
+  });
+  $hitChk.addEventListener('change', function(){
+    SET.hitOn = $hitChk.checked;
+    lsSet('dfjk.hit', SET.hitOn ? '1' : '0');
+    applyHitGain();
+  });
+  $hitType.addEventListener('change', function(){
+    var v = $hitType.value;
+    SET.hitType = (v === 'snare' || v === 'hat') ? v : 'kick';
+    lsSet('dfjk.hitType', SET.hitType);
+  });
+  $hitVolRange.addEventListener('input', function(){
+    SET.hitVol = parseInt($hitVolRange.value, 10) / 100;
+    $hitVolVal.textContent = $hitVolRange.value + '%';
+    lsSet('dfjk.hitVol', $hitVolRange.value);
+    applyHitGain();
+  });
+  $offRange.addEventListener('input', function(){ setOffset(parseInt($offRange.value, 10)); });
+  if ($offReset) $offReset.addEventListener('click', function(){ setOffset(0); });
+  $autoChk.addEventListener('change', function(){
+    SET.auto = $autoChk.checked;
+    lsSet('dfjk.auto', SET.auto ? '1' : '0');
+    if (SET.auto && (S.mode === 'playing' || S.mode === 'paused')) S.autoRun = true;
+    $autoLbl.classList.toggle('on', SET.auto);
+  });
+
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden && S.mode === 'playing') pause();   // 切走标签页/最小化时自动暂停（防后台节流）
+  });
+
+  function setDiff(id){
+    if (!DIFFS[id] || S.diff === id) return;
+    S.diff = id;
+    var btns = document.querySelectorAll('.diff');
+    for (var i = 0; i < btns.length; i++){
+      if (btns[i].getAttribute('data-d') === id) btns[i].classList.add('active');
+      else btns[i].classList.remove('active');
+    }
+    updFoldCur();
+    idle();
+    if (DIFFS[id] && DIFFS[id].external) extPreload(DIFFS[id].audioFile || EXT_SRC);   // v32：选中就后台整首解码，点开始基本秒进
+  }
+  $diffs.addEventListener('click', function(e){
+    var b = e.target;
+    while (b && b !== $diffs && !b.getAttribute('data-d')) b = b.parentNode;
+    if (b && b !== $diffs) setDiff(b.getAttribute('data-d'));
+  });
+  if ($foldList) $foldList.addEventListener('click', function(e){
+    var b = e.target;
+    while (b && b !== $foldList && !b.getAttribute('data-d') && !b.getAttribute('data-del')) b = b.parentNode;
+    if (!b || b === $foldList) return;
+    if (b.getAttribute('data-del')){ armDeletePack(b); return; }   // v25：✕ 删除浏览器导入的谱包
+    setDiff(b.getAttribute('data-d'));
+  });
+
+  // 初始化
+  S.mul = (function(){ var v = parseFloat(lsGet('dfjk.speedMul', '1')); return MULS.indexOf(v) >= 0 ? v : 1; })();
+  SET.musicOn = lsGet('dfjk.music', '1') !== '0';
+  SET.vol = (function(){ var v = parseInt(lsGet('dfjk.vol2', '45'), 10); return isNaN(v) ? 0.45 : Math.max(0, Math.min(100, v)) / 100; })();
+  $musicChk.checked = SET.musicOn;
+  $volRange.value = Math.round(SET.vol * 100);
+  $volVal.textContent = $volRange.value + '%';
+  SET.hitOn = lsGet('dfjk.hit', '1') !== '0';
+  SET.hitVol = (function(){ var v = parseInt(lsGet('dfjk.hitVol', '60'), 10); return isNaN(v) ? 0.6 : Math.max(0, Math.min(100, v)) / 100; })();
+  SET.hitType = (function(){ var v = lsGet('dfjk.hitType', 'kick'); return (v === 'snare' || v === 'hat') ? v : 'kick'; })();
+  SET.auto = lsGet('dfjk.auto', '0') === '1';
+  $hitChk.checked = SET.hitOn;
+  $hitVolRange.value = Math.round(SET.hitVol * 100);
+  $hitVolVal.textContent = $hitVolRange.value + '%';
+  $hitType.value = SET.hitType;
+  $autoChk.checked = SET.auto;
+  $autoLbl.classList.toggle('on', SET.auto);
+  SET.offset = (function(){ var v = parseInt(lsGet('dfjk.offset', '0'), 10); return isNaN(v) ? 0 : Math.max(OFF_MIN, Math.min(OFF_MAX, v)); })();
+  if ($offRange) $offRange.value = SET.offset;
+  if ($offVal) $offVal.textContent = offText(SET.offset);
+  updSpeedBtn();
+  loadLocalPacks();
+  loadBrowserPacks();
+  S.perfWin = DIFFS[S.diff].perfect; S.goodWin = DIFFS[S.diff].good; S.speed = DIFFS[S.diff].speed * S.mul;
+  var initBtns = document.querySelectorAll('.diff');
+  for (var j = 0; j < initBtns.length; j++){
+    if (initBtns[j].getAttribute('data-d') === S.diff) initBtns[j].classList.add('active');
+  }
+  updFoldCur();
+  idle();
+})();
+</script>
+</body>
+</html>

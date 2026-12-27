@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>四键下落 · DFJK</title>
-<!-- 四键下落 DFJK · v32（2026-12-27）：修炼狱/导入档原曲卡顿、重试几次才顺——原来用 <audio> 每帧拿 currentTime 追时钟、差 45ms 就 seek，seek 延迟让越纠越偏（本地每秒 seek 11 次、线上卡死在 0）；现在 http(s) 改为整首 fetch+decodeAudioData 预解码（缓存）按时间线一次排程，file:// 退回元素但纠偏带 250ms 门槛 + 1.5s 冷却；[v30] 删掉困难·148bpm 与长条尾叠键的两颗单点删掉困难·148bpm 谱面里与长条尾同轨同毫秒叠键的两颗单点（qie2 首拍三押 C→b 去轨3 K、shatter3 首拍双押 a→2 去轨0 D），长条与其它音符不动、判定逻辑回 v28；[v28] 新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
+<!-- 四键下落 DFJK · v33（2026-12-27）：修「late 比 early 严」——v32 把配乐排到 Web Audio 时间线后，判定时钟用 AC.currentTime，比耳朵听到的声音早一个输出延迟（outputLatency，有线 10–40ms、蓝牙 150–300ms），按听到的拍子打会整体偏晚；现在 nowU() 减去实测输出延迟（start 锁存、resume 变更时同步挪 t0），判定/画面与听到的音乐同一根轴，早晚窗口对称，手动延迟偏移仍可叠加微调；[v32]修炼狱/导入档原曲卡顿、重试几次才顺——原来用 <audio> 每帧拿 currentTime 追时钟、差 45ms 就 seek，seek 延迟让越纠越偏（本地每秒 seek 11 次、线上卡死在 0）；现在 http(s) 改为整首 fetch+decodeAudioData 预解码（缓存）按时间线一次排程，file:// 退回元素但纠偏带 250ms 门槛 + 1.5s 冷却；[v30] 删掉困难·148bpm 与长条尾叠键的两颗单点删掉困难·148bpm 谱面里与长条尾同轨同毫秒叠键的两颗单点（qie2 首拍三押 C→b 去轨3 K、shatter3 首拍双押 a→2 去轨0 D），长条与其它音符不动、判定逻辑回 v28；[v28] 新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
 <style>
   *{box-sizing:border-box;}
   html,body{height:100%;}
@@ -178,6 +178,7 @@
     <input type="range" id="offRange" min="-300" max="300" step="5" value="0" aria-label="延迟偏移（毫秒）">
     <span class="vol" id="offVal">0 ms</span>
     <button type="button" class="minibtn" id="offReset">归零</button>
+    <small class="offhint" id="latHint" title="v33：自动测到的音频输出延迟（AC.outputLatency），判定时钟已减掉它；想再手动微调用左边延迟偏移"></small>
   </div>
   <!-- v24：导入谱包折叠栏（默认收起，点开按包列出各档；v23 是逐行铺在难度区里） -->
   <div class="impfold" id="impFold">
@@ -1784,7 +1785,7 @@
   var $hitType = document.getElementById('hitType');
   var $autoChk = document.getElementById('autoChk');
   var $autoLbl = document.getElementById('autoLbl');
-  var $offRange = document.getElementById('offRange'), $offVal = document.getElementById('offVal'), $offReset = document.getElementById('offReset');
+  var $offRange = document.getElementById('offRange'), $offVal = document.getElementById('offVal'), $offReset = document.getElementById('offReset'), $latHint = document.getElementById('latHint');
 
   function D(){ return DIFFS[S.diff]; }
   function updateHud(){
@@ -1814,9 +1815,26 @@
     if (AC && AC.currentTime !== undefined) return AC.currentTime * 1000;
     return performance.now();
   }
+  // v33：音频输出延迟（毫秒）——AC.currentTime 走到哪儿不等于耳朵同时听到哪儿：声音到扬声器/耳机还要过 outputLatency
+  //   （有线一般 10–40ms，蓝牙 150–300ms）。判定时钟必须减掉它，才对得上玩家听到的节拍（否则整体偏晚 → late 显严、early 显松）
+  var latMs = 0;
+  function measureLatMs(){
+    if (!AC) return 0;
+    var L = 0;
+    try {
+      if (typeof AC.outputLatency === 'number' && isFinite(AC.outputLatency) && AC.outputLatency > 0) L = AC.outputLatency;
+      if (typeof AC.baseLatency === 'number' && isFinite(AC.baseLatency) && AC.baseLatency > L) L = AC.baseLatency;
+    } catch (e) {}
+    L = L * 1000;
+    if (!(L > 0)) return 0;
+    if (L > 400) L = 400;
+    return Math.round(L * 10) / 10;
+  }
   // v28：nowU() = 真实游戏时钟（跟着音乐时间线走：AC.currentTime / performance.now）；now() = nowU() + 延迟偏移
   //   延迟偏移只改音符/判定用的时钟，合成配乐调度、外部 mp3 对轨、打击音都用 nowU()，所以调偏移＝把音乐相对画面推后/拉前
-  function nowU(){ return rawClock() - S.t0 - S.pausedTotal; }
+  // v33：nowU() 再减 latMs，让判定时钟对上「耳朵听到的声音」；外部配乐排程起点 when = t0 - audioOffset 不用改——
+  //   排程和判定同时平移 latMs，声音在 when + latMs 被听到时时钟 u 恰好 = -audioOffset
+  function nowU(){ return rawClock() - latMs - S.t0 - S.pausedTotal; }
   function now(){ return nowU() + SET.offset; }
 
   /* v21：打击音——每击中一颗按 SET.hitType 响一记短促合成音（kick 底鼓 / snare 军鼓 / hat 擦片，Web Audio 合成，三档通用，音量走 hitBus） */
@@ -1957,6 +1975,8 @@
     }
     S.ev = (d.external && S.ext) ? [] : d.buildMusic();
     S.musIdx = 0;
+    latMs = measureLatMs();          // v33：起跑时锁存输出延迟（播放中不来回变，免得判定时钟抖）
+    if ($latHint) $latHint.textContent = latMs ? ('已补偿输出延迟 ' + Math.round(latMs) + 'ms') : '';
     S.t0 = rawClock() + 300;
     if (EXT.bufPending){ EXT.bufPending = false; S.ext = extBufStart(); S.extStarted = S.ext; }   // v32
     S.mode = 'playing';
@@ -1981,6 +2001,7 @@
     if (S.mode !== 'paused') return;
     if (AC){ try { AC.resume(); } catch (e) {} }
     else S.pausedTotal += performance.now() - S.pauseAt;
+    if (AC){ var lm2 = measureLatMs(); if (Math.abs(lm2 - latMs) > 2){ S.t0 -= (lm2 - latMs); latMs = lm2; } }   // v33：暂停期间换了输出设备/延迟变了 → 跟上（t0 同步挪，时钟连续）
     if (S.ext && EXT.kind === 'el') extPlay();
     S.mode = 'playing';
     $ov.hidden = true;
@@ -2238,7 +2259,7 @@
     // 炼狱档：原曲 mp3 跟游戏时钟走（audioPosition = t + audioOffset）；漂移 >45ms 才纠一次（currentTime 本身有 ~20ms 量化，别频繁 seek）
     if (S.ext && EXT.kind === 'buf'){
       // v32：buffer 与时钟同在 AC 时间线上，理论漂移恒为 0，只记录一下（排程起点时算好了）
-      EXT.driftMs = (rawClock() - EXT.startCtx) - (u + (D().audioOffset || 0));
+      EXT.driftMs = (rawClock() - latMs - EXT.startCtx) - (u + (D().audioOffset || 0));   // v33：减 latMs 后 = 耳朵听到的位置 − 时钟期望位置，恒 0
     } else if (S.ext && EXT.el && !EXT.failed){
       var elA = EXT.el, want = (u + (D().audioOffset || 0)) / 1000;
       if (!S.extStarted){
