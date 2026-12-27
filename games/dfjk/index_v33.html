@@ -178,8 +178,9 @@
     <input type="range" id="offRange" min="-300" max="300" step="5" value="0" aria-label="延迟偏移（毫秒）">
     <span class="vol" id="offVal">0 ms</span>
     <button type="button" class="minibtn" id="offReset">归零</button>
-    <small class="offhint" id="latHint" title="v33：自动测到的音频输出延迟（AC.outputLatency），判定时钟已减掉它；想再手动微调用左边延迟偏移"></small>
   </div>
+  <!-- v33：输出延迟补偿提示（独立一行，避免把延迟滑块那一行挤换行） -->
+  <div class="offhint" id="latHint" style="margin-top:2px; text-align:right; font-size:10.5px; color:#9599b3; line-height:1.5" title="v33：自动测到的音频输出延迟（AC.outputLatency），判定时钟已减掉它；想再手动微调用上面的延迟偏移"></div>
   <!-- v24：导入谱包折叠栏（默认收起，点开按包列出各档；v23 是逐行铺在难度区里） -->
   <div class="impfold" id="impFold">
     <button type="button" class="fold-h" id="foldH" aria-expanded="false" aria-controls="foldB">
