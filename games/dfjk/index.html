@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>四键下落 · DFJK</title>
-<!-- 四键下落 DFJK · v28（2026-12-27）：新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
+<!-- 四键下落 DFJK · v29（2026-12-27）：修困难档两根长条漏判——长条尾和同轨单点落在同一毫秒时，原来会互卡（尾判被未判的单点挡住、轨道又被长条按住），现改为按住到尾巴即判尾 Perfect 并立刻腾出轨道；[v28] 延迟偏移±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
 <style>
   *{box-sizing:border-box;}
   html,body{height:100%;}
@@ -2188,7 +2188,11 @@
     autoStep(t);
     for (var lz = 0; lz < N; lz++){       // 兜底：键已松但长条还挂着（暂停中松手等）
       var hz = S.holding[lz];
-      if (hz && !S.down[lz]) releaseHold(lz, t);
+      if (!hz) continue;
+      if (S.down[lz]){
+        // v29：按住到尾巴 → 立刻判尾 Perfect 并清掉 holding，腾出这一轨（同轨同毫秒可能还叠着一个单点，比如长条尾拍上的 3 押）
+        if (hz.tl && !hz.tl.judged && t >= hz.tl.t) resolveTail(hz, 'perfect', t);
+      } else releaseHold(lz, t);
     }
     for (var i = S.idx; i < S.notes.length; i++){
       var n = S.notes[i];
