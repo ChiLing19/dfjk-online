@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>四键下落 · DFJK</title>
-<!-- 四键下落 DFJK · v30（2026-12-27）：删掉困难·148bpm 谱面里与长条尾同轨同毫秒叠键的两颗单点（qie2 首拍三押 C→b 去轨3 K、shatter3 首拍双押 a→2 去轨0 D），长条与其它音符不动、判定逻辑回 v28；[v28] 新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
+<!-- 四键下落 DFJK · v32（2026-12-27）：修炼狱/导入档原曲卡顿、重试几次才顺——原来用 <audio> 每帧拿 currentTime 追时钟、差 45ms 就 seek，seek 延迟让越纠越偏（本地每秒 seek 11 次、线上卡死在 0）；现在 http(s) 改为整首 fetch+decodeAudioData 预解码（缓存）按时间线一次排程，file:// 退回元素但纠偏带 250ms 门槛 + 1.5s 冷却；[v30] 删掉困难·148bpm 与长条尾叠键的两颗单点删掉困难·148bpm 谱面里与长条尾同轨同毫秒叠键的两颗单点（qie2 首拍三押 C→b 去轨3 K、shatter3 首拍双押 a→2 去轨0 D），长条与其它音符不动、判定逻辑回 v28；[v28] 新增「延迟偏移」±300ms（5ms 步进，滑块/数值/归零/快捷键 [ ]，记忆到 localStorage dfjk.offset）——只平移音符与判定的游戏时钟，音乐时间线（合成事件与外部 mp3）不动；含 v27 删包 + 浏览器副本一次性清理、v26 不透明度拉高、v25b .osz 导入、v24 折叠栏/排序/瘦身 -->
 <style>
   *{box-sizing:border-box;}
   html,body{height:100%;}
@@ -218,9 +218,50 @@
     hitOn: true, hitVol: 0.6, hitType: 'kick', auto: false,  // v21：打击音开关/音量/音色（kick 底鼓 | snare 军鼓 | hat 擦片）、自动演示
     offset: 0   // v28：延迟偏移（ms，-300..300，5 步进）：+ = 音乐更晚（音符/判定提前），- = 音乐更早
   };
-  /* v20：炼狱档改用原曲 X-Epsilon.mp3（HTMLAudioElement，file:// 也能放；加载失败退回合成配乐） */
-  var EXT = { el: null, src: '', failed: false };
+  /* v32：外部配乐优先「整首下载 → decodeAudioData 成 AudioBuffer → 按 AC 时间线一次性排程」（http/https/Pages）；
+     file:// 或解码失败才退回 <audio> 元素。原来 <audio> 靠每帧比 currentTime 追时钟、差 45ms 就 seek，而 seek 本身有几十毫秒延迟
+     → 越纠越偏：实测 file:// 每秒 seek 11 次，线上/限速时每 20ms seek 一次、音乐直接卡在 0 不动，重试几次才碰巧对上 */
+  var EXT = { el: null, src: '', failed: false, kind: '', node: null, srcGain: null, startCtx: 0, lastSeek: 0, driftMs: 0, seeks: 0,
+              bufOk: {}, bufLoad: {}, bufFail: {}, bufOrder: [], lastPull: 0, pulls: 0 };
   var EXT_SRC = 'X-Epsilon.mp3';
+
+  // v32：fetch + decodeAudioData 预解码，同一 src 只解一次并缓存（最多留 2 首解码后的 PCM，防吃内存）；失败记入 bufFail 走元素兜底
+  function extPreload(src, cb){
+    src = src || EXT_SRC;
+    if (EXT.bufOk[src]){ if (cb) cb(true); return; }
+    if (EXT.bufFail[src]){ if (cb) cb(false); return; }
+    if (EXT.bufLoad[src]){ if (cb) EXT.bufLoad[src].cbs.push(cb); return; }
+    if (location.protocol === 'file:'){ EXT.bufFail[src] = true; if (cb) cb(false); return; }   // file:// 下 fetch 拿不到本地文件，直接用元素
+    if (!AC) ensureAudio();
+    if (!AC || !AC.decodeAudioData || typeof fetch !== 'function'){ EXT.bufFail[src] = true; if (cb) cb(false); return; }
+    var rec = { cbs: cb ? [cb] : [], done: false };
+    EXT.bufLoad[src] = rec;
+    var fin = function(buf){
+      if (rec.done) return;
+      rec.done = true;
+      delete EXT.bufLoad[src];
+      if (buf){
+        EXT.bufOk[src] = buf; EXT.bufOrder.push(src);
+        while (EXT.bufOrder.length > 2){
+          var old = EXT.bufOrder.shift();
+          if (old === src){ EXT.bufOrder.push(old); break; }          // 当前这首永不淘汰
+          if (old !== (D() && (D().audioFile || EXT_SRC))) delete EXT.bufOk[old];
+        }
+      } else {
+        EXT.bufFail[src] = true;
+      }
+      for (var i = 0; i < rec.cbs.length; i++){ try { rec.cbs[i](!!buf); } catch (e) {} }
+    };
+    try {
+      fetch(src).then(function(r){
+        if (!r || !r.ok) throw new Error('http ' + (r ? r.status : 0));
+        return r.arrayBuffer();
+      }).then(function(ab){
+        try { AC.decodeAudioData(ab, function(b){ fin(b); }, function(){ fin(null); }); } catch (e2){ fin(null); }
+      })['catch'](function(){ fin(null); });
+    } catch (e){ fin(null); }
+  }
+
   // v23：按档位切音频源（炼狱用 X-Epsilon.mp3；导入谱包用 maps/<包>/<[General] AudioFilename>）；同一个源加载失败过就不再重试
   function extAudio(src){
     src = src || EXT_SRC;
@@ -238,9 +279,28 @@
     return EXT.el;
   }
   function extStop(reset){
+    if (EXT.node){ try { EXT.node.stop(0); } catch (e) {} try { EXT.node.disconnect(); } catch (e) {} EXT.node = null; }
+    if (EXT.srcGain){ try { EXT.srcGain.disconnect(); } catch (e) {} EXT.srcGain = null; }
     var el = EXT.el; if (!el) return;
     try { el.pause(); } catch (e) {}
     if (reset){ try { el.currentTime = 0; } catch (e) {} }
+  }
+  // v32：用解码好的整首 AudioBuffer 起播——音乐位置 = u + audioOffset，按 AC 时间线精确排程（与时钟同一根轴），之后零 seek
+  function extBufStart(){
+    var d = D(), src = d.audioFile || EXT_SRC, b = EXT.bufOk[src];
+    if (!b || !AC) return false;
+    extStop(true);
+    EXT.failed = false; EXT.src = src;
+    var ct = AC.currentTime, ao = d.audioOffset || 0;
+    var want = ((ct * 1000) - S.t0 + ao) / 1000;   // 此刻本该播到的音乐位置（秒）；u 从 -300ms 起跑，所以通常为负
+    var when, off = 0;
+    if (want >= 0){ when = ct + 0.005; off = want; }
+    else { when = ct - want; off = 0; if (when < ct + 0.002) when = ct + 0.002; }
+    var g = AC.createGain(); g.gain.value = 1; g.connect(master);
+    var node = AC.createBufferSource(); node.buffer = b; node.connect(g);
+    try { node.start(when, off); } catch (e) {}
+    EXT.node = node; EXT.srcGain = g; EXT.startCtx = when * 1000 - off * 1000; EXT.kind = 'buf';
+    return true;
   }
   function extPlay(){
     var el = extAudio((D() && D().audioFile) || EXT_SRC); if (!el) return false;   // v23b：跟随当前档位配乐，别回退到炼狱的 X-Epsilon.mp3
@@ -1700,7 +1760,7 @@
     judgText: '', judgColor: '#9aa0b5', judgAt: -9999,
     speed: 1.15, perfWin: 45, goodWin: 95, mul: 1,
     ev: [], musIdx: 0, pausedOnce: false,
-    ext: false, extStarted: false, fellBack: false,
+    ext: false, extStarted: false, fellBack: false, loadSeq: 0,
     autoHold: [null, null, null, null]
   };
   var MULS = [1, 1.5, 2, 2.5, 3];
@@ -1868,19 +1928,37 @@
     S.ext = false; S.extStarted = false; S.fellBack = false;
     S.autoRun = !!SET.auto;
     if (d.external){
-      var el0 = extAudio(d.audioFile || EXT_SRC);
-      if (el0){
-        try { el0.pause(); el0.currentTime = 0; } catch (e) {}
-        el0.volume = Math.max(0, Math.min(1, SET.vol * 0.9));
-        el0.muted = !SET.musicOn;
-        S.ext = true;
+      var srcE = d.audioFile || EXT_SRC;
+      if (EXT.bufOk[srcE]){
+        S.ext = true; EXT.bufPending = true;      // v32：整首已解码 → 等 S.t0 定好再排程（就在下面 S.t0=… 之后立刻起播）
+      } else if (!EXT.bufFail[srcE]){
+        // v32：还在下载/解码 → 先不进游戏，等它解完再 start()，别让音乐和时钟抢跑
+        S.mode = 'loading'; S.loadSeq++; var seqE = S.loadSeq;
+        if (S.raf) cancelAnimationFrame(S.raf); S.raf = 0;
+        showOverlay('配乐加载中…', '<b>' + escHtml(d.label || d.name) + '</b><br>第一次要先整首解码（就几秒），之后秒开', '');
+        $ovBtn.hidden = true;
+        extPreload(srcE, function(ok){
+          if (S.mode !== 'loading' || S.loadSeq !== seqE) return;
+          $ovBtn.hidden = false;
+          start();
+        });
+        return;
       } else {
-        S.fellBack = true;          // 这个音频源之前就加载失败 → 直接走合成/节拍兜底
+        var el0 = extAudio(srcE);
+        if (el0){
+          try { el0.pause(); el0.currentTime = 0; } catch (e) {}
+          el0.volume = Math.max(0, Math.min(1, SET.vol * 0.9));
+          el0.muted = !SET.musicOn;
+          EXT.failed = false; EXT.kind = 'el'; S.ext = true;
+        } else {
+          S.fellBack = true;          // 这个音频源之前就加载失败 → 直接走合成/节拍兜底
+        }
       }
     }
     S.ev = (d.external && S.ext) ? [] : d.buildMusic();
     S.musIdx = 0;
     S.t0 = rawClock() + 300;
+    if (EXT.bufPending){ EXT.bufPending = false; S.ext = extBufStart(); S.extStarted = S.ext; }   // v32
     S.mode = 'playing';
     $ov.hidden = true;
     updateHud();
@@ -1894,7 +1972,7 @@
     S.pausedOnce = true;
     S.pauseAt = performance.now();
     if (AC && AC.state === 'running'){ try { AC.suspend(); } catch (e) {} }
-    if (S.ext) extStop(false);
+    if (S.ext && EXT.kind === 'el') extStop(false);   // v32：buffer 源跟着 AC.suspend 一起停，不销毁，resume 接着播
     if (S.raf) cancelAnimationFrame(S.raf);
     S.raf = 0;
     showOverlay('已暂停', '按 Esc 或点下面按钮继续', '继续');
@@ -1903,7 +1981,7 @@
     if (S.mode !== 'paused') return;
     if (AC){ try { AC.resume(); } catch (e) {} }
     else S.pausedTotal += performance.now() - S.pauseAt;
-    if (S.ext) extPlay();
+    if (S.ext && EXT.kind === 'el') extPlay();
     S.mode = 'playing';
     $ov.hidden = true;
     S.raf = requestAnimationFrame(loop);
@@ -1939,7 +2017,8 @@
   function idle(text){
     S.mode = 'idle';
     stopAllSound();
-    if (S.ext || EXT.el){ extStop(true); S.ext = false; S.extStarted = false; }
+    if (S.ext || EXT.el || EXT.node){ extStop(true); S.ext = false; S.extStarted = false; }
+    $ovBtn.hidden = false;
     applyTheme();
     if (S.raf) cancelAnimationFrame(S.raf);
     S.raf = 0;
@@ -2157,7 +2236,10 @@
     var u = nowU();          // v28：音乐时间线时钟（偏移只作用于下面的 t）
     var t = u + SET.offset;  // 音符/判定时钟 = 音乐时钟 + 延迟偏移
     // 炼狱档：原曲 mp3 跟游戏时钟走（audioPosition = t + audioOffset）；漂移 >45ms 才纠一次（currentTime 本身有 ~20ms 量化，别频繁 seek）
-    if (S.ext && EXT.el && !EXT.failed){
+    if (S.ext && EXT.kind === 'buf'){
+      // v32：buffer 与时钟同在 AC 时间线上，理论漂移恒为 0，只记录一下（排程起点时算好了）
+      EXT.driftMs = (rawClock() - EXT.startCtx) - (u + (D().audioOffset || 0));
+    } else if (S.ext && EXT.el && !EXT.failed){
       var elA = EXT.el, want = (u + (D().audioOffset || 0)) / 1000;
       if (!S.extStarted){
         if (want >= -0.02){
@@ -2165,11 +2247,25 @@
           try { elA.currentTime = Math.max(0, want); } catch (e) {}
           extPlay();
         }
-      } else if (elA.paused){
+      } else if (elA.paused && (!elA.duration || elA.currentTime < elA.duration - 0.15)){
         extPlay();
-      } else if (Math.abs(elA.currentTime - want) > 0.045){
-        var durA = elA.duration || 1e9;
-        try { elA.currentTime = Math.max(0, Math.min(want, durA - 0.05)); } catch (e) {}
+      } else if (elA.readyState >= 3 && !elA.seeking){
+        // v32：原来只要差 >45ms 就 seek，seek 自身几十毫秒延迟 → 越纠越偏死循环；
+        //   现在只在差得离谱（>250ms）且距上次纠偏 >1.5s 时才拉一次（漏缓冲恢复也靠它）
+        var dms = (elA.currentTime - want) * 1000;
+        EXT.driftMs = -dms;
+        var nowP = performance.now();
+        if (dms > 250 || dms < -250){
+          // 差得离谱（漏缓冲/切后台回来）→ 才拉一次元素位置，带 1.5s 冷却
+          if (nowP - EXT.lastSeek > 1500){
+            EXT.lastSeek = nowP; EXT.seeks++;
+            var durA = elA.duration || 1e9;
+            try { elA.currentTime = Math.max(0, Math.min(want, durA - 0.05)); } catch (e) {}
+          }
+        } else if ((dms > 30 || dms < -30) && nowP - EXT.lastPull > 700){
+          // v32：几十毫秒的固定滞后是 play() 的启动延迟——不 seek 音频，改成把音符时钟挪过去（一次性），对齐后就不动了
+          EXT.lastPull = nowP; EXT.pulls++; S.t0 -= dms;
+        }
       }
     }
     if (D().external && !S.fellBack && (!S.ext || EXT.failed)){
@@ -2324,6 +2420,7 @@
     }
     updFoldCur();
     idle();
+    if (DIFFS[id] && DIFFS[id].external) extPreload(DIFFS[id].audioFile || EXT_SRC);   // v32：选中就后台整首解码，点开始基本秒进
   }
   $diffs.addEventListener('click', function(e){
     var b = e.target;
